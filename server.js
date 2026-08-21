@@ -428,12 +428,13 @@ app.get("/", (req, res) => {
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="theme-color" content="#191919">
   <title>vLLM Server Manager & Monitor</title>
   <style>
     body {
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
-      background-color: #0b0f19;
-      color: #f1f5f9;
+      background-color: #191919;
+      color: #c6c6c6;
       margin: 0;
       padding: 24px;
     }
@@ -445,7 +446,7 @@ app.get("/", (req, res) => {
       display: flex;
       justify-content: space-between;
       align-items: center;
-      border-bottom: 2px solid #1e293b;
+      border-bottom: 2px solid #242424;
       padding-bottom: 16px;
       margin-bottom: 24px;
     }
@@ -454,10 +455,11 @@ app.get("/", (req, res) => {
       font-size: 26px;
       font-weight: 700;
       letter-spacing: -0.025em;
+      color: #82aaff;
     }
     .last-updated {
       font-size: 13px;
-      color: #64748b;
+      color: #7f8c98;
     }
     .grid {
       display: grid;
@@ -471,20 +473,20 @@ app.get("/", (req, res) => {
       }
     }
     .card {
-      background-color: #111827;
-      border: 1px solid #1f2937;
+      background-color: #242424;
+      border: 1px solid #333333;
       border-radius: 12px;
       padding: 20px;
     }
     .card-title {
       font-size: 16px;
       font-weight: 600;
-      color: #9ca3af;
+      color: #82aaff;
       margin-top: 0;
       margin-bottom: 16px;
       text-transform: uppercase;
       letter-spacing: 0.05em;
-      border-bottom: 1px solid #1f2937;
+      border-bottom: 1px solid #333333;
       padding-bottom: 8px;
     }
     .status-badge {
@@ -496,9 +498,9 @@ app.get("/", (req, res) => {
       text-transform: uppercase;
       letter-spacing: 0.05em;
     }
-    .status-active { background-color: #064e3b; color: #34d399; }
-    .status-inactive { background-color: #7f1d1d; color: #f87171; }
-    .status-loading { background-color: #78350f; color: #fbbf24; }
+    .status-active { background-color: #223321; color: #c3e88d; }
+    .status-inactive { background-color: #3a2125; color: #f07178; }
+    .status-loading { background-color: #3a311c; color: #ffcb6b; }
     
     .btn-group {
       display: flex;
@@ -516,12 +518,12 @@ app.get("/", (req, res) => {
       background: transparent;
       transition: background-color 0.15s ease-in-out, color 0.15s ease-in-out, border-color 0.15s ease-in-out;
     }
-    .btn-start { border-color: #10b981; color: #10b981; }
-    .btn-start:hover { background-color: #10b981; color: #022c22; }
-    .btn-stop { border-color: #ef4444; color: #ef4444; }
-    .btn-stop:hover { background-color: #ef4444; color: #450a0a; }
-    .btn-restart { border-color: #f59e0b; color: #f59e0b; }
-    .btn-restart:hover { background-color: #f59e0b; color: #451a03; }
+    .btn-start { border-color: #c3e88d; color: #c3e88d; }
+    .btn-start:hover { background-color: #c3e88d; color: #191919; }
+    .btn-stop { border-color: #f07178; color: #f07178; }
+    .btn-stop:hover { background-color: #f07178; color: #191919; }
+    .btn-restart { border-color: #ffcb6b; color: #ffcb6b; }
+    .btn-restart:hover { background-color: #ffcb6b; color: #191919; }
     
     .btn:disabled {
       opacity: 0.4;
@@ -533,36 +535,38 @@ app.get("/", (req, res) => {
     }
     .data-table td {
       padding: 10px 0;
-      border-bottom: 1px solid #1f2937;
+      border-bottom: 1px solid #333333;
       font-size: 14px;
     }
     .data-table tr:last-child td {
       border-bottom: none;
     }
     .data-label {
-      color: #9ca3af;
+      color: #9e9e9e;
     }
     .data-value {
       text-align: right;
       font-weight: 600;
       font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      color: #c6c6c6;
     }
     .progress-outer {
-      background-color: #1f2937;
+      background-color: #191919;
+      border: 1px solid #333333;
       height: 10px;
       border-radius: 5px;
       overflow: hidden;
       margin-top: 8px;
     }
     .progress-inner {
-      background-color: #3b82f6;
+      background-color: #c792ea;
       height: 100%;
       width: 0%;
       transition: width 0.4s ease-in-out;
     }
-    .progress-inner.cache-gpu { background-color: #10b981; }
-    .progress-inner.cache-cpu { background-color: #3b82f6; }
-    .progress-inner.gpu-load { background-color: #a855f7; }
+    .progress-inner.cache-gpu { background-color: #c3e88d; }
+    .progress-inner.cache-cpu { background-color: #82aaff; }
+    .progress-inner.gpu-load { background-color: #c792ea; }
 
     .gpus-container {
       display: grid;
@@ -575,8 +579,8 @@ app.get("/", (req, res) => {
       }
     }
     .gpu-box {
-      background-color: #1f2937;
-      border: 1px solid #374151;
+      background-color: #191919;
+      border: 1px solid #333333;
       border-radius: 8px;
       padding: 14px;
     }
@@ -589,8 +593,8 @@ app.get("/", (req, res) => {
       font-weight: 600;
       text-align: center;
     }
-    .banner-success { background-color: #064e3b; color: #a7f3d0; border: 1px solid #047857; }
-    .banner-error { background-color: #7f1d1d; color: #fca5a5; border: 1px solid #b91c1c; }
+    .banner-success { background-color: #223321; color: #c3e88d; border: 1px solid #c3e88d; }
+    .banner-error { background-color: #3a2125; color: #f07178; border: 1px solid #f07178; }
   </style>
 </head>
 <body>
