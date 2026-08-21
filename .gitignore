@@ -1,21 +1,3 @@
-# Virtual environment
+node_modules/
 venv/
-.venv/
-env/
-ENV/
-
-# Python cache and temporary files
-__pycache__/
-*.pyc
-*.pyo
-*.pyd
-.pytest_cache/
-.ipynb_checkpoints/
-
-# OS-specific files
-.DS_Store
-Thumbs.db
-
-# Local configuration/secrets
 .env
-.lock
