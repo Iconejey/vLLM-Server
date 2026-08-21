@@ -14,6 +14,7 @@ source venv/bin/activate
 # This prevents NCCL or tensor parallel mismatch issues when using mixed GPU cards.
 export CUDA_DEVICE_ORDER=PCI_BUS_ID
 export VLLM_USE_FLASHINFER_SAMPLER=0
+export PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True
 
 # Point CUDA_HOME and PATH to the virtual environment's internal nvidia/cu13 package
 # containing the nvcc compiler and necessary headers for JIT compilation.
@@ -30,7 +31,7 @@ MODEL_NAME="${1:-QuantTrio/Qwen3.6-27B-AWQ}"
 echo "====================================================================="
 echo " Starting local vLLM Server on Dual-GPUs (RTX 5060 Ti & 4060 Ti)"
 echo " Model:             $MODEL_NAME"
-echo " Context Window:    65,536 (64k)"
+echo " Context Window:    32,768 (32k) - Hybrid Mode"
 echo " Tensor Parallel:   2 (Distributed across both GPUs)"
 echo " KV Cache Format:   FP8 (Optimized Memory)"
 echo " API Endpoint:      http://0.0.0.0:8000/v1"
@@ -39,6 +40,7 @@ echo "====================================================================="
 # 4. Execute vLLM
 # Using exec allows the systemd daemon or container manager to pass signals directly to python.
 exec python3 -m vllm.entrypoints.openai.api_server \
+    --enforce-eager \
     --model "$MODEL_NAME" \
     --tensor-parallel-size 2 \
     --max-model-len 32768 \
@@ -51,5 +53,4 @@ exec python3 -m vllm.entrypoints.openai.api_server \
     --tool-call-parser hermes \
     --no-disable-hybrid-kv-cache-manager \
     --attention-backend TRITON_ATTN \
-    --enforce-eager \
     --enable-prefix-caching
