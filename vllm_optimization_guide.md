@@ -1,4 +1,4 @@
-# vLLM Dual-GPU Optimization Guide: MSI B550-A PRO & Ryzen 5 5600
+# vLLM Dual-GPU Optimization Guide: ASUS ROG Strix X570-E Gaming & Ryzen 5 5600
 
 This guide outlines the step-by-step optimization path for running **QuantTrio/Qwen3.6-27B-AWQ** on your dual-GPU server (RTX 5060 Ti + RTX 4060 Ti 16GB) using Tensor Parallelism (`--tensor-parallel-size 2`).
 
@@ -24,7 +24,8 @@ For software engineering and automated coding tasks, context is king. The agent 
 | **Step 0** | **Baseline Setup**                  | Weak CPU, PCIe Gen 3.0, Single-Channel RAM, Eager Dispatch | 32K         | **6 - 8 tok/s**    | **6 - 8 tok/s**   |
 | **Step 1** | **CPU Upgrade** (Ryzen 5 5600)      | Upgrades bus to PCIe Gen 4.0; expands CPU threads & cache  | 32K         | **18 - 25 tok/s**  | **12 - 14 tok/s** |
 | **Step 2** | **RAM Upgrade** (2x8GB DDR4-3200)   | Activates dual-channel bus, doubling memory bandwidth      | 32K         | **28 - 35 tok/s**  | **14 - 15 tok/s** |
-| **Step 3** | **GPU Symmetrization** (2x 5060 Ti) | Eliminates mixed-GPU "straggler" bottleneck & unifies bus  | 32K         | **35 - 45+ tok/s** | -                 |
+| **Step 3** | **Motherboard Upgrade** (X570-E)    | Enables PCIe 4.0 x8/x8 bifurcation, bypassing chipset path | 32K         | **32 - 38 tok/s**  | **14 - 15 tok/s** |
+| **Step 4** | **GPU Symmetrization** (2x 5060 Ti) | Eliminates mixed-GPU "straggler" bottleneck & unifies bus  | 32K         | **35 - 45+ tok/s** | -                 |
 
 _Note on Execution Modes: Traditional full-length CUDA Graph compilation is rejected because capturing graphs up to 32K or 16K context requires massive, non-reclaimable activation memory overhead (~4–6 GiB per GPU), causing Out-of-Memory (OOM) errors on 16GB cards. However, we can bypass this constraint using the **Hybrid Eager/CUDA-Graph Strategy** (detailed in the Advanced Configurations section below). By capping the CUDA Graph compilation ceiling at 4,096 tokens (`--max-seq-len-to-capture 4096`), we get hyper-fast compiled execution (up to 35 tok/s) for short-to-medium interactions while dynamically falling back to Eager Mode for ultra-long context sessions (up to 32K) without OOMing._
 
@@ -49,7 +50,28 @@ _Note on Execution Modes: Traditional full-length CUDA Graph compilation is reje
 - **Bottleneck Fixed:** Doubles memory bandwidth from 21.3 GB/s to **51.2 GB/s**. This removes latency during prompt tokenization, sampling, detokenization, and host-to-device transfers.
 - **Estimated Speed:** **28 - 35 tok/s**
 
-### Step 3: GPU Symmetrization (Symmetric Dual RTX 5060 Ti)
+### Step 3: Motherboard Upgrade (MSI B550-A PRO -> ASUS ROG Strix X570-E Gaming)
+
+- **What it does:**
+  - Replaces the mid-range MSI B550-A PRO with the high-end ASUS ROG Strix X570-E Gaming.
+  - Leverages the X570 chipset's support for CPU PCIe lane bifurcation to split the 16 Gen 4.0 CPU lanes into symmetric **PCIe 4.0 x8 / PCIe 4.0 x8** slots.
+  - Routes both GPU slots directly to the CPU's primary PCIe root complex, bypassing the slower chipset pathways entirely.
+- **Bottleneck Fixed:**
+  - **PCIe Bandwidth & Latency:** In the B550-A PRO, the second GPU was restricted to PCIe 3.0 x4 and routed through the B550 chipset, capping its bandwidth at a mere **~3.94 GB/s**. This severely restricted inter-GPU communications (such as `All-Reduce` in Tensor Parallelism), as the entire communication loop was bound by this slowest link. The X570-E Gaming increases the second GPU's bandwidth to **~15.75 GB/s** (a 4x improvement) and drastically reduces latency by routing communication directly to the CPU's PCIe root complex.
+  - **NVMe Storage Conflict:** Populating the second M.2 NVMe slot (`M2_2`) on the B550-A PRO completely disables the second PCIe slot (`PCI_E3`), meaning you couldn't run a second GPU and a second NVMe SSD at the same time. The ASUS X570-E Gaming eliminates this conflict, allowing you to run two GPUs at PCIe 4.0 x8/x8 while simultaneously utilizing both onboard M.2 slots at full PCIe 4.0 x4 speeds.
+- **Estimated Speed:** **32 - 38 tok/s**
+- **Real Measured Speed:** **14 - 15 tok/s** (specifically **14.89 tok/s** measured during live diagnostics)
+- **The Mixed-GPU P2P Bottleneck (Why Real Speed didn't improve yet):**
+  - Even though the physical motherboard bifurcation is successful (running at symmetric PCIe 4.0 x8/x8 direct to the CPU), the NVIDIA CUDA driver **explicitly disables Peer-to-Peer (P2P) memory access** when mixing different GPU architectures (RTX 5060 Ti Blackwell and RTX 4060 Ti Ada Lovelace).
+  - Consequently, `cudaDeviceCanAccessPeer` returns `False` in both directions.
+  - Without direct GPU-to-GPU P2P access over the PCIe bus, vLLM's Tensor Parallelism is forced to fallback to staging all inter-GPU NCCL transfers (`All-Reduce`) through the Host System Memory (CPU RAM).
+  - The communication path becomes: `GPU 0 VRAM -> PCIe -> Host RAM -> PCIe -> GPU 1 VRAM`. This round-trip introduces severe CPU scheduling latency and staging overhead, completely canceling out the motherboard's PCIe Gen 4 bandwidth improvements and pinning your throughput to ~15 tokens/second.
+- **The Eager Mode vs. CUDA Graphs VRAM Trade-off:**
+  - Running without `--enforce-eager` (which enables CUDA Graphs) consumes a massive amount of extra VRAM (often 1-2 GB or more per GPU). On 8GB/16GB cards, this pre-allocation for graph capture can easily cause Out-Of-Memory (OOM) errors, forcing you to use `--enforce-eager` to save VRAM for your critical 32,768 context window.
+  - While using `--enforce-eager` sacrifices the speedup from CUDA Graphs, upgrading to identical GPUs in **Step 4** (enabling P2P = True) will still unlock a massive speedup _even in eager mode_, as direct inter-GPU memory copies will bypass the host RAM.
+  - If you want to use CUDA Graphs without OOMing, you can limit the pre-allocated VRAM by lowering `--max-seq-len-to-capture` (e.g., to `1024` or `2048`) and slightly reducing `--gpu-memory-utilization` (e.g., to `0.85`) to leave headroom for CUDA graph workspaces.
+
+### Step 4: GPU Symmetrization (Symmetric Dual RTX 5060 Ti)
 
 - **What it does:**
   - Replaces your secondary, slower-generation GPU (RTX 4060 Ti 16GB, Ada Lovelace) with an identical, newer-generation **RTX 5060 Ti** (Blackwell).
@@ -61,25 +83,33 @@ _Note on Execution Modes: Traditional full-length CUDA Graph compilation is reje
 
 ---
 
-## Crucial Motherboard Safeguards (MSI B550-A PRO)
+## Motherboard Architecture & Safeguards: B550-A PRO vs. ASUS ROG Strix X570-E Gaming
 
-To ensure this configuration works flawlessly without silent performance degradation or hardware conflicts:
+Upgrading the motherboard is crucial for dual-GPU configurations running high-performance workloads like vLLM with Tensor Parallelism. Here is a comparative breakdown of how the hardware architectures differ and how the upgrade resolves severe physical limitations:
 
-### 1. The M.2 SSD Slot Conflict (CRITICAL)
+### 1. PCIe Lane Allocation & Bandwidth
 
-- **Rule:** Do **NOT** install a PCIe NVMe M.2 SSD into the secondary M.2 slot (`M.2_2`).
-- **Why:** On this motherboard, populating `M.2_2` **completely disables** the secondary PCIe slot (`PCI_E3`). If populated, your secondary GPU will not be detected or function.
-- **Resolution:** Your primary NVMe SSD must reside in the top slot (`M.2_1`). If you require extra storage, use 2.5-inch SATA SSDs connected via SATA cables.
+- **MSI B550-A PRO:**
+  - **GPU 1:** Runs at PCIe 4.0 x16 (direct to CPU).
+  - **GPU 2:** Runs at **PCIe 3.0 x4** (routed through the B550 chipset).
+  - **Impact:** The secondary GPU is severely throttled with only **~3.94 GB/s** of bandwidth and added chipset latency. In Tensor Parallelism, vLLM's `All-Reduce` communication speed is bound by the slowest interface, crippling overall throughput.
+- **ASUS ROG Strix X570-E Gaming:**
+  - **GPU 1:** Runs at **PCIe 4.0 x8** (direct to CPU via bifurcation).
+  - **GPU 2:** Runs at **PCIe 4.0 x8** (direct to CPU via bifurcation).
+  - **Impact:** Both GPUs run on a symmetric high-speed bus with **~15.75 GB/s** of bandwidth each (total **~31.5 GB/s**). This eliminates chipset-routing latency and maximizes the efficiency of inter-GPU tensor parallel operations.
 
-### 2. Secondary PCIe Slot Bandwidth Limit
+### 2. M.2 NVMe Storage Conflict (CRITICAL)
 
-- **Detail:** The secondary slot (`PCI_E3`) on B550 motherboards runs through the chipset at **PCIe Gen 3.0 x4** speed, even with a Gen 4.0 CPU installed.
-- **Impact:** Your secondary GPU will run at PCIe 3.0 x4. While the Ryzen 5 5600 fully unbottlenecks the primary GPU to PCIe 4.0 x16, the second GPU will remain bound by this chipset lane limit. The performance estimates above account for this.
+- **MSI B550-A PRO:**
+  - **Constraint:** Populating the secondary M.2 slot (`M2_2`) **completely disables** the secondary PCIe slot (`PCI_E3`). If you install a second NVMe SSD, your secondary GPU will not be detected.
+  - **Workaround:** You are limited to one M.2 NVMe SSD. Extra storage must use slow 2.5-inch SATA SSDs.
+- **ASUS ROG Strix X570-E Gaming:**
+  - **Constraint:** **None.** X570 chipset lanes are PCIe 4.0. You can run two GPUs at PCIe 4.0 x8/x8 while simultaneously utilizing both M.2 slots at full PCIe 4.0 x4 speed without any slot deactivation.
 
 ### 3. RAM Slot Layout
 
-- **Rule:** Install the 2x8GB RAM sticks specifically in slots **DIMMA2** and **DIMMB2** (the 2nd and 4th slots, counting away from the CPU socket).
-- **Why:** This layout is electrically required by MSI to run the memory bus in high-speed Dual-Channel mode. If installed in adjacent slots, the RAM will run in Single-Channel mode, causing a 50% memory bandwidth loss.
+- **Rule (Applies to both boards):** Install the 2x8GB RAM sticks specifically in slots **DIMM_A2** and **DIMM_B2** (the 2nd and 4th slots, counting away from the CPU socket).
+- **Why:** This layout is electrically required by both motherboards to run the memory bus in high-speed Dual-Channel mode. If installed in adjacent slots, the RAM will run in Single-Channel mode, causing a 50% memory bandwidth loss and severe prompt processing bottlenecks in vLLM.
 
 ---
 

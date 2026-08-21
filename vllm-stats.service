@@ -1,0 +1,15 @@
+[Unit]
+Description=vLLM CPU and GPU Stats Monitor Express Server
+After=network.target vllm.service
+
+[Service]
+Type=simple
+User=nicolas
+WorkingDirectory=/home/nicolas/vllm-server
+ExecStart=/usr/bin/node server.js
+Restart=always
+RestartSec=5
+Environment=PORT=8001
+
+[Install]
+WantedBy=multi-user.target

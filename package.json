@@ -1,0 +1,13 @@
+{
+  "name": "vllm-stats-server",
+  "version": "1.0.0",
+  "description": "Express server monitoring vLLM, CPU, and GPU stats on port 8001",
+  "main": "server.js",
+  "type": "module",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "dependencies": {
+    "express": "^4.19.2"
+  }
+}
