@@ -73,25 +73,25 @@ header h1 {
 .status-active {
 	background-color: rgba(195, 232, 141, 0.15);
 	color: var(--color-green);
-	border: 1px solid rgba(195, 232, 141, 0.3);
+	border: 2px solid rgba(195, 232, 141, 0.3);
 }
 
 .status-inactive {
 	background-color: rgba(115, 115, 115, 0.15);
 	color: var(--color-gray);
-	border: 1px solid rgba(115, 115, 115, 0.3);
+	border: 2px solid rgba(115, 115, 115, 0.3);
 }
 
 .status-failed {
 	background-color: rgba(240, 113, 120, 0.15);
 	color: var(--color-red);
-	border: 1px solid rgba(240, 113, 120, 0.3);
+	border: 2px solid rgba(240, 113, 120, 0.3);
 }
 
 .status-starting {
 	background-color: rgba(255, 203, 107, 0.15);
 	color: var(--color-yellow);
-	border: 1px dashed var(--color-yellow);
+	border: 2px dashed var(--color-yellow);
 }
 
 .message-box {
@@ -240,13 +240,9 @@ header h1 {
 	background-color: #6da2fc;
 }
 
-/* .btn-speed {
-	background-color: var(--color-yellow);
-	color: var(--cursor-text);
-	padding: 6px 12px;
-	font-size: 11px;
-	border-radius: 4px;
-} */
+.btn-speed {
+	--btn-color: var(--color-white);
+}
 
 .resource-grid {
 	display: grid;
