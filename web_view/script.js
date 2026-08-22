@@ -258,6 +258,14 @@ function renderServiceCards(services, systemGpus, isStartingGlobal) {
     return (mb / 1024).toFixed(1) + "GB";
   };
 
+  const formatK = (num) => {
+    if (num === null || num === undefined || num === "") return "N/A";
+    const parsed = parseFloat(num);
+    if (isNaN(parsed)) return "N/A";
+    if (parsed < 1000) return parsed.toString();
+    return (parsed / 1000).toFixed(1) + "K";
+  };
+
   servicesGridEl.innerHTML = "";
   services.forEach((srv) => {
     const metrics = srv.metrics;
@@ -277,7 +285,7 @@ function renderServiceCards(services, systemGpus, isStartingGlobal) {
       const used = metrics.current_context_tokens_total;
       const total = metrics.max_context_tokens_gpu;
       const percentage = metrics.gpu_cache_usage_percentage;
-      contextStats = `${used} / ${total} (${percentage}%)`;
+      contextStats = `${formatK(used)} / ${formatK(total)} (${percentage}%)`;
     }
 
     // Model name is the title of the card. Port is placed underneath.
@@ -301,7 +309,7 @@ function renderServiceCards(services, systemGpus, isStartingGlobal) {
       </div>
       <div class="param-item">
         <span class="label">Max Model Len</span>
-        <span class="value">${srv.parameters.max_model_len || srv.vllm_arguments.max_model_len || "N/A"}</span>
+        <span class="value">${formatK(srv.parameters.max_model_len || srv.vllm_arguments.max_model_len)}</span>
       </div>
       <div class="param-item">
         <span class="label">KV Cache Dtype</span>
