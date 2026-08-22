@@ -1,0 +1,77 @@
+[
+  {
+    "name": "Single 27B Coder",
+    "description": "Runs large Qwen3.6-27B model distributed across both GPUs using Tensor Parallelism (TP=2).",
+    "services": [
+      {
+        "environment_variables": {
+          "CUDA_DEVICE_ORDER": "PCI_BUS_ID",
+          "CUDA_VISIBLE_DEVICES": "0,1",
+          "VLLM_USE_FLASHINFER_SAMPLER": "0",
+          "PYTORCH_CUDA_ALLOC_CONF": "expandable_segments:True"
+        },
+        "vllm_arguments": {
+          "model": "QuantTrio/Qwen3.6-27B-AWQ",
+          "tensor_parallel_size": 2,
+          "max_model_len": 32768,
+          "kv_cache_dtype": "fp8_e4m3",
+          "gpu_memory_utilization": 0.85,
+          "port": 8001,
+          "host": "0.0.0.0",
+          "enforce_eager": true,
+          "enable_prefix_caching": true,
+          "no_disable_hybrid_kv_cache-manager": true,
+          "attention_backend": "TRITON_ATTN"
+        }
+      }
+    ]
+  },
+  {
+    "name": "Dual 14B Coder + 1.5B FIM Autocomplete",
+    "description": "Runs Qwen3-14B on GPU 0 for heavy workspace agentic tasks and Qwen3-8B on GPU 1 for autocomplete capabilities.",
+    "services": [
+      {
+        "environment_variables": {
+          "CUDA_DEVICE_ORDER": "PCI_BUS_ID",
+          "CUDA_VISIBLE_DEVICES": "0",
+          "VLLM_USE_FLASHINFER_SAMPLER": "0",
+          "PYTORCH_CUDA_ALLOC_CONF": "expandable_segments:True"
+        },
+        "vllm_arguments": {
+          "model": "Qwen/Qwen3-14B-Instruct-AWQ",
+          "tensor_parallel_size": 1,
+          "max_model_len": 32768,
+          "kv_cache_dtype": "fp8_e4m3",
+          "gpu_memory_utilization": 0.85,
+          "port": 8001,
+          "host": "0.0.0.0",
+          "enforce_eager": true,
+          "enable_prefix_caching": true,
+          "no_disable_hybrid_kv_cache-manager": true,
+          "attention_backend": "TRITON_ATTN"
+        }
+      },
+      {
+        "environment_variables": {
+          "CUDA_DEVICE_ORDER": "PCI_BUS_ID",
+          "CUDA_VISIBLE_DEVICES": "1",
+          "VLLM_USE_FLASHINFER_SAMPLER": "0",
+          "PYTORCH_CUDA_ALLOC_CONF": "expandable_segments:True"
+        },
+        "vllm_arguments": {
+          "model": "Qwen/Qwen3-8B-AWQ",
+          "tensor_parallel_size": 1,
+          "max_model_len": 32768,
+          "kv_cache_dtype": "fp8_e4m3",
+          "gpu_memory_utilization": 0.85,
+          "port": 8002,
+          "host": "0.0.0.0",
+          "enforce_eager": true,
+          "enable_prefix_caching": true,
+          "no_disable_hybrid_kv_cache-manager": true,
+          "attention_backend": "TRITON_ATTN"
+        }
+      }
+    ]
+  }
+]

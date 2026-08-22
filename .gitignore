@@ -1,3 +1,5 @@
 node_modules/
 venv/
 .env
+*.log
+vllm_service_*.log

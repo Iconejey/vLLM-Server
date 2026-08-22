@@ -1,27 +1,18 @@
 import express from "express";
+import http from "http";
 import os from "os";
 import { exec, execSync } from "child_process";
 import fs from "fs";
 import path from "path";
 
 const app = express();
-const PORT = 8001;
+const PORT = process.env.PORT || 8000;
 
-// Function to get active vLLM process command line to parse max-model-len dynamically
-function getMaxModelLen() {
-  try {
-    const stdout = execSync(
-      "ps aux | grep -i vllm.entrypoints.openai.api_server | grep -v grep",
-    ).toString();
-    const match = stdout.match(/--max-model-len\s+(\d+)/);
-    if (match) {
-      return parseInt(match[1], 10);
-    }
-  } catch (err) {
-    // ignore error, will fallback
-  }
-  return 65536; // Fallback default
-}
+// Middleware to parse JSON bodies
+app.use(express.json());
+
+// Serve static UI elements from the web_view folder
+app.use(express.static(path.resolve("web_view")));
 
 // Function to find AMD/Intel CPU temperature
 function getCpuTemperature() {
@@ -51,7 +42,7 @@ function getCpuTemperature() {
       }
     }
   } catch (err) {
-    // ignore, return null
+    // ignore
   }
   return null;
 }
@@ -70,8 +61,8 @@ function getCpuUsageSample() {
   return { idle: totalIdle, total: totalTick };
 }
 
-// Promise wrapper to calculate CPU usage over a short interval (e.g. 200ms)
-function getCpuUsage(intervalMs = 200) {
+// Promise wrapper to calculate CPU usage over a short interval (e.g. 150ms)
+function getCpuUsage(intervalMs = 150) {
   return new Promise((resolve) => {
     const start = getCpuUsageSample();
     setTimeout(() => {
@@ -88,11 +79,11 @@ function getCpuUsage(intervalMs = 200) {
   });
 }
 
-// Fetch SSD storage usage
+// Fetch SSD space allocation and usage
 function getSsdUsage() {
   try {
-    const stdout = execSync("df -h /").toString().trim();
-    const lines = stdout.split("\n");
+    const stdout = execSync("df -h /").toString();
+    const lines = stdout.trim().split("\n");
     if (lines.length >= 2) {
       const parts = lines[1].replace(/\s+/g, " ").split(" ");
       if (parts.length >= 5) {
@@ -131,76 +122,64 @@ function getGpuStats() {
           return {
             index: parseInt(parts[0], 10),
             name: parts[1],
-            usage_percentage: parseFloat(parts[2]),
-            temperature_celsius: parseFloat(parts[3]),
-            memory_total_mb: parseFloat(parts[4]),
-            memory_used_mb: parseFloat(parts[5]),
+            utilization: parseInt(parts[2], 10),
+            temperature: parseInt(parts[3], 10),
+            memory_total: parseInt(parts[4], 10),
+            memory_used: parseInt(parts[5], 10),
           };
         }
         return null;
       })
-      .filter((gpu) => gpu !== null);
+      .filter(Boolean);
   } catch (err) {
     return [];
   }
 }
 
-// Query systemd for vLLM service status
+// Check active state of systemd service
 function getVllmServiceStatus() {
   try {
     const stdout = execSync("systemctl is-active vllm.service")
       .toString()
       .trim();
-    return stdout; // active, inactive, activating, deactivating, failed
+    return stdout; // active, inactive, failed, activating, etc.
   } catch (err) {
     return "inactive";
   }
 }
 
-// Parse current model and arguments
-function getVllmParameters() {
+// Parse active vLLM command line arguments from running processes on a specific port
+function getVllmParametersForPort(port, serviceDefaultParams = {}) {
   let commandLine = "";
-  let isRunning = false;
   try {
     const stdout = execSync(
       "ps aux | grep -i vllm.entrypoints.openai.api_server | grep -v grep",
     ).toString();
-    if (stdout.trim()) {
-      commandLine = stdout;
-      isRunning = true;
+    const lines = stdout.trim().split("\n");
+    // Find the line matching the specific port
+    const portPattern = new RegExp(`--port\\s+["']?${port}["']?(?:\\s|$)`);
+    const line = lines.find((l) => portPattern.test(l));
+    if (line) {
+      commandLine = line;
     }
   } catch (err) {
-    // Not running or grep failed
-  }
-
-  if (!isRunning) {
-    try {
-      if (fs.existsSync("/etc/systemd/system/vllm.service")) {
-        commandLine = fs.readFileSync(
-          "/etc/systemd/system/vllm.service",
-          "utf8",
-        );
-      } else if (fs.existsSync("/home/nicolas/vllm-server/run_server.sh")) {
-        commandLine = fs.readFileSync(
-          "/home/nicolas/vllm-server/run_server.sh",
-          "utf8",
-        );
-      }
-    } catch (e) {
-      // ignore
-    }
+    // ignore
   }
 
   const params = {
-    model: "Unknown",
-    tensor_parallel_size: "Unknown",
-    max_model_len: "Unknown",
-    kv_cache_dtype: "Unknown",
-    gpu_memory_utilization: "Unknown",
-    enforce_eager: "Disabled",
-    port: "8000",
-    host: "0.0.0.0",
-    enable_prefix_caching: "Disabled",
+    model: serviceDefaultParams.model || "Unknown",
+    tensor_parallel_size:
+      serviceDefaultParams.tensor_parallel_size || "Unknown",
+    max_model_len: serviceDefaultParams.max_model_len || "Unknown",
+    kv_cache_dtype: serviceDefaultParams.kv_cache_dtype || "Unknown",
+    gpu_memory_utilization:
+      serviceDefaultParams.gpu_memory_utilization || "Unknown",
+    enforce_eager: serviceDefaultParams.enforce_eager ? "Enabled" : "Disabled",
+    port: String(port),
+    host: serviceDefaultParams.host || "0.0.0.0",
+    enable_prefix_caching: serviceDefaultParams.enable_prefix_caching
+      ? "Enabled"
+      : "Disabled",
   };
 
   if (commandLine) {
@@ -211,7 +190,6 @@ function getVllmParameters() {
     const gpuMemMatch = commandLine.match(
       /--gpu-memory-utilization\s+([\d\.]+)/,
     );
-    const portMatch = commandLine.match(/--port\s+(\d+)/);
     const hostMatch = commandLine.match(/--host\s+([^\s"'\\]+)/);
 
     if (modelMatch) params.model = modelMatch[1];
@@ -219,32 +197,43 @@ function getVllmParameters() {
     if (maxLenMatch) params.max_model_len = maxLenMatch[1];
     if (kvMatch) params.kv_cache_dtype = kvMatch[1];
     if (gpuMemMatch) params.gpu_memory_utilization = gpuMemMatch[1];
-    if (portMatch) params.port = portMatch[1];
     if (hostMatch) params.host = hostMatch[1];
 
-    if (commandLine.includes("--enforce-eager")) {
-      params.enforce_eager = "Enabled";
-    }
-    if (commandLine.includes("--enable-prefix-caching")) {
-      params.enable_prefix_caching = "Enabled";
-    }
+    params.enforce_eager = commandLine.includes("--enforce-eager")
+      ? "Enabled"
+      : "Disabled";
+    params.enable_prefix_caching = commandLine.includes(
+      "--enable-prefix-caching",
+    )
+      ? "Enabled"
+      : "Disabled";
   }
 
   return params;
 }
 
-// Helper to scrape & parse the vLLM prometheus metrics
-async function getVllmMetrics() {
+// Scrape and parse Prometheus metrics for a specific port
+async function getVllmMetrics(port) {
+  const defaultMetrics = {
+    status: "offline",
+    gpu_cache_usage_percentage: 0,
+    cpu_cache_usage_percentage: 0,
+    max_context_tokens_gpu: 32768,
+    current_context_tokens_total: 0,
+    prompt_tokens_total: 0,
+    generation_tokens_total: 0,
+  };
+
   try {
     const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 1500); // 1.5 second timeout
-    const response = await fetch("http://localhost:8000/metrics", {
+    const timeoutId = setTimeout(() => controller.abort(), 1200); // 1.2s timeout
+    const response = await fetch(`http://127.0.0.1:${port}/metrics`, {
       signal: controller.signal,
     });
     clearTimeout(timeoutId);
 
     if (!response.ok) {
-      throw new Error(`HTTP error ${response.status}`);
+      return defaultMetrics;
     }
     const metricsText = await response.text();
 
@@ -276,111 +265,278 @@ async function getVllmMetrics() {
       configLabels.kv_cache_size_tokens || "90112",
       10,
     );
-    const kv_offloading_size_str = configLabels.kv_offloading_size || "0";
-    const kv_offloading_size_gb =
-      kv_offloading_size_str === "None" || !kv_offloading_size_str
-        ? 0.0
-        : parseFloat(kv_offloading_size_str);
-    const block_size = parseInt(configLabels.block_size || "1568", 10);
 
-    const gpu_cache_usage_perc = parseMetricValue("vllm:kv_cache_usage_perc");
-    const cpu_cache_usage_perc = parseMetricValue(
-      "vllm:kv_offload_cpu_cache_usage_perc",
+    const gpu_cache_usage_perc =
+      parseMetricValue("vllm:kv_cache_usage_perc") * 100;
+    const cpu_cache_usage_perc =
+      parseMetricValue("vllm:cpu_cache_usage_perc") * 100;
+
+    const current_context_tokens_total = Math.round(
+      kv_cache_size_tokens * (gpu_cache_usage_perc / 100),
     );
 
-    const kv_offload_store_bytes = parseMetricValue(
-      "vllm:kv_offload_store_bytes_total",
-    );
-    const kv_offload_cpu_alloc_sum = parseMetricValue(
-      "vllm:kv_offload_cpu_allocation_size_sum",
-    );
-
-    let block_size_bytes = 51331072;
-    if (kv_offload_cpu_alloc_sum > 0 && kv_offload_store_bytes > 0) {
-      block_size_bytes = kv_offload_store_bytes / kv_offload_cpu_alloc_sum;
-    }
-
-    const cpu_cache_capacity_bytes = kv_offloading_size_gb * 1024 * 1024 * 1024;
-    const cpu_cache_capacity_blocks =
-      cpu_cache_capacity_bytes / block_size_bytes;
-    const cpu_cache_capacity_tokens = Math.round(
-      cpu_cache_capacity_blocks * block_size,
-    );
-
-    const current_gpu_tokens = Math.round(
-      gpu_cache_usage_perc * kv_cache_size_tokens,
-    );
-    const current_cpu_tokens = Math.round(
-      cpu_cache_usage_perc * cpu_cache_capacity_tokens,
-    );
-    const current_total_tokens = current_gpu_tokens + current_cpu_tokens;
-
-    const total_context_usage_percentage = parseFloat(
-      ((current_total_tokens / kv_cache_size_tokens) * 100).toFixed(2),
+    const prompt_tokens_total = parseMetricValue("vllm:prompt_tokens_total");
+    const generation_tokens_total = parseMetricValue(
+      "vllm:generation_tokens_total",
     );
 
     return {
       status: "online",
+      gpu_cache_usage_percentage: Math.round(gpu_cache_usage_perc),
+      cpu_cache_usage_percentage: Math.round(cpu_cache_usage_perc),
       max_context_tokens_gpu: kv_cache_size_tokens,
-      current_context_tokens_total: current_total_tokens,
-      current_context_tokens_gpu: current_gpu_tokens,
-      current_context_tokens_cpu: current_cpu_tokens,
-      gpu_cache_usage_percentage: parseFloat(
-        (gpu_cache_usage_perc * 100).toFixed(2),
-      ),
-      cpu_cache_usage_percentage: parseFloat(
-        (cpu_cache_usage_perc * 100).toFixed(2),
-      ),
-      total_context_usage_percentage: total_context_usage_percentage,
-      max_model_len: getMaxModelLen(),
-      generation_tokens_total: Math.round(
-        parseMetricValue("vllm:generation_tokens_total"),
-      ),
-      prompt_tokens_total: Math.round(
-        parseMetricValue("vllm:prompt_tokens_total"),
-      ),
+      current_context_tokens_total: current_context_tokens_total,
+      prompt_tokens_total: Math.round(prompt_tokens_total),
+      generation_tokens_total: Math.round(generation_tokens_total),
     };
   } catch (err) {
-    return {
-      status: "offline",
-      error: err.message,
-      max_context_tokens_gpu: 90112,
-      current_context_tokens_total: 0,
-      current_context_tokens_gpu: 0,
-      current_context_tokens_cpu: 0,
-      gpu_cache_usage_percentage: 0.0,
-      cpu_cache_usage_percentage: 0.0,
-      total_context_usage_percentage: 0.0,
-      max_model_len: getMaxModelLen(),
-      generation_tokens_total: 0,
-      prompt_tokens_total: 0,
-    };
+    return defaultMetrics;
   }
 }
 
-// JSON API Endpoint
+// Retrieve loaded model name from /v1/models endpoint
+function getLoadedModelName(port) {
+  return new Promise((resolve) => {
+    const req = http.get(
+      {
+        host: "127.0.0.1",
+        port: port,
+        path: "/v1/models",
+        timeout: 1500,
+      },
+      (res) => {
+        let data = "";
+        res.on("data", (chunk) => {
+          data += chunk;
+        });
+        res.on("end", () => {
+          try {
+            const parsed = JSON.parse(data);
+            if (parsed && parsed.data && parsed.data.length > 0) {
+              resolve(parsed.data[0].id);
+              return;
+            }
+          } catch (e) {
+            // ignore
+          }
+          resolve("Qwen/Qwen3-14B-Instruct-AWQ");
+        });
+      },
+    );
+    req.on("error", () => resolve("Qwen/Qwen3-14B-Instruct-AWQ"));
+    req.on("timeout", () => {
+      req.destroy();
+      resolve("Qwen/Qwen3-14B-Instruct-AWQ");
+    });
+  });
+}
+
+// Benchmark speed test helper
+function runSpeedTest(port) {
+  return new Promise(async (resolve, reject) => {
+    try {
+      const model = await getLoadedModelName(port);
+      const startTime = Date.now();
+      let firstTokenTime = null;
+      let tokenCount = 0;
+
+      const payload = JSON.stringify({
+        model: model,
+        messages: [
+          {
+            role: "user",
+            content: "Write a short 3 sentence poem about GPU acceleration.",
+          },
+        ],
+        max_tokens: 32,
+        stream: true,
+      });
+
+      const options = {
+        hostname: "127.0.0.1",
+        port: port,
+        path: "/v1/chat/completions",
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: "Bearer sk-qwen-dual-gpu-secure-2026",
+          "Content-Length": Buffer.byteLength(payload),
+        },
+        timeout: 5000,
+      };
+
+      const req = http.request(options, (res) => {
+        if (res.statusCode !== 200) {
+          reject(new Error("HTTP status " + res.statusCode));
+          return;
+        }
+
+        let buffer = "";
+        res.on("data", (chunk) => {
+          if (!firstTokenTime) {
+            firstTokenTime = Date.now();
+          }
+          buffer += chunk.toString();
+          const lines = buffer.split("\n");
+          buffer = lines.pop(); // Keep last incomplete line in buffer
+
+          for (const line of lines) {
+            const trimmed = line.trim();
+            if (trimmed.startsWith("data: ") && !trimmed.includes("[DONE]")) {
+              try {
+                const jsonStr = trimmed.substring(6).trim();
+                const parsed = JSON.parse(jsonStr);
+                if (
+                  parsed.choices &&
+                  parsed.choices[0] &&
+                  parsed.choices[0].delta &&
+                  parsed.choices[0].delta.content
+                ) {
+                  tokenCount++;
+                }
+              } catch (e) {
+                // ignore
+              }
+            }
+          }
+        });
+
+        res.on("end", () => {
+          // Process any remaining buffer
+          if (buffer) {
+            const trimmed = buffer.trim();
+            if (trimmed.startsWith("data: ") && !trimmed.includes("[DONE]")) {
+              try {
+                const jsonStr = trimmed.substring(6).trim();
+                const parsed = JSON.parse(jsonStr);
+                if (
+                  parsed.choices &&
+                  parsed.choices[0] &&
+                  parsed.choices[0].delta &&
+                  parsed.choices[0].delta.content
+                ) {
+                  tokenCount++;
+                }
+              } catch (e) {
+                // ignore
+              }
+            }
+          }
+
+          const endTime = Date.now();
+          const ttft = firstTokenTime
+            ? firstTokenTime - startTime
+            : endTime - startTime;
+          const totalGenTime = firstTokenTime ? endTime - firstTokenTime : 0;
+          const tokPerSec =
+            totalGenTime > 0 && tokenCount > 0
+              ? tokenCount / (totalGenTime / 1000)
+              : 0;
+
+          resolve({
+            ttft_ms: ttft,
+            tokens_per_second: tokPerSec,
+            tokens_generated: tokenCount,
+          });
+        });
+      });
+
+      req.on("error", (err) => reject(err));
+      req.on("timeout", () => {
+        req.destroy();
+        reject(
+          new Error("Timeout waiting for response from vLLM on port " + port),
+        );
+      });
+
+      req.write(payload);
+      req.end();
+    } catch (err) {
+      reject(err);
+    }
+  });
+}
+
+// JSON API Endpoint: Stats retrieval for system and config services
 app.get("/stats", async (req, res) => {
   try {
-    const [cpuUsage, vllmStats] = await Promise.all([
-      getCpuUsage(200),
-      getVllmMetrics(),
-    ]);
-
+    const cpuUsage = await getCpuUsage(150);
     const cpuTemp = getCpuTemperature();
-    const gpuStats = getGpuStats();
+    const systemGpus = getGpuStats();
+    const ssd = getSsdUsage();
     const serviceStatus = getVllmServiceStatus();
-    const vllmParams = getVllmParameters();
+
+    let selectedConfigName = "Single 27B Coder";
+    const configsPath = path.join("/home/nicolas/vllm-server", "configs.json");
+    const activePath = path.join(
+      "/home/nicolas/vllm-server",
+      "active_config.json",
+    );
+
+    let configs = [];
+    if (fs.existsSync(configsPath)) {
+      try {
+        configs = JSON.parse(fs.readFileSync(configsPath, "utf8"));
+      } catch (e) {
+        // ignore
+      }
+    }
+
+    if (fs.existsSync(activePath)) {
+      try {
+        const activeData = JSON.parse(fs.readFileSync(activePath, "utf8"));
+        if (activeData && activeData.name) {
+          selectedConfigName = activeData.name;
+        }
+      } catch (e) {
+        // ignore
+      }
+    }
+
+    const selectedConfigObj =
+      configs.find((c) => c.name === selectedConfigName) || configs[0];
+
+    const services = [];
+    if (selectedConfigObj && selectedConfigObj.services) {
+      for (const service of selectedConfigObj.services) {
+        const port = service.vllm_arguments.port || 8001;
+        const cudaVisible =
+          service.environment_variables.CUDA_VISIBLE_DEVICES || "0,1";
+
+        // Fetch process parameters and prometheus stats
+        const parameters = getVllmParametersForPort(
+          port,
+          service.vllm_arguments,
+        );
+        const metrics = await getVllmMetrics(port);
+
+        services.push({
+          name: service.vllm_arguments.model || "vLLM Model",
+          port: port,
+          description: selectedConfigObj.description,
+          cuda_visible_devices: cudaVisible,
+          vllm_arguments: service.vllm_arguments,
+          environment_variables: service.environment_variables,
+          metrics: metrics,
+          parameters: parameters,
+        });
+      }
+    }
 
     res.json({
       service_status: serviceStatus,
-      vllm: vllmStats,
-      parameters: vllmParams,
+      selected_config: selectedConfigName,
+      configs: configs.map((c) => ({
+        name: c.name,
+        description: c.description,
+      })),
       cpu: {
         usage_percentage: cpuUsage,
         temperature_celsius: cpuTemp,
       },
-      gpus: gpuStats,
-      ssd: getSsdUsage(),
+      gpus: systemGpus,
+      ssd: ssd,
+      services: services,
     });
   } catch (err) {
     res
@@ -420,479 +576,180 @@ app.post("/api/vllm/restart", (req, res) => {
   }
 });
 
-// Serve frontend UI on "/"
-app.get("/", (req, res) => {
-  res.send(`
-<!DOCTYPE html>
-<html lang="en">
-<head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <meta name="theme-color" content="#191919">
-  <title>vLLM Server Manager & Monitor</title>
-  <style>
-    body {
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
-      background-color: #191919;
-      color: #c6c6c6;
-      margin: 0;
-      padding: 24px;
-    }
-    .container {
-      max-width: 1200px;
-      margin: 0 auto;
-    }
-    header {
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      border-bottom: 2px solid #242424;
-      padding-bottom: 16px;
-      margin-bottom: 24px;
-    }
-    h1 {
-      margin: 0;
-      font-size: 26px;
-      font-weight: 700;
-      letter-spacing: -0.025em;
-      color: #82aaff;
-    }
-    .last-updated {
-      font-size: 13px;
-      color: #7f8c98;
-    }
-    .grid {
-      display: grid;
-      grid-template-columns: repeat(2, 1fr);
-      gap: 24px;
-      margin-bottom: 24px;
-    }
-    @media (max-width: 900px) {
-      .grid {
-        grid-template-columns: 1fr;
-      }
-    }
-    .card {
-      background-color: #242424;
-      border: 1px solid #333333;
-      border-radius: 12px;
-      padding: 20px;
-    }
-    .card-title {
-      font-size: 16px;
-      font-weight: 600;
-      color: #82aaff;
-      margin-top: 0;
-      margin-bottom: 16px;
-      text-transform: uppercase;
-      letter-spacing: 0.05em;
-      border-bottom: 1px solid #333333;
-      padding-bottom: 8px;
-    }
-    .status-badge {
-      display: inline-block;
-      padding: 6px 14px;
-      border-radius: 9999px;
-      font-weight: 700;
-      font-size: 13px;
-      text-transform: uppercase;
-      letter-spacing: 0.05em;
-    }
-    .status-active { background-color: #223321; color: #c3e88d; }
-    .status-inactive { background-color: #3a2125; color: #f07178; }
-    .status-loading { background-color: #3a311c; color: #ffcb6b; }
-    
-    .btn-group {
-      display: flex;
-      gap: 12px;
-      margin-top: 20px;
-    }
-    .btn {
-      flex: 1;
-      padding: 12px;
-      border-radius: 8px;
-      font-weight: 600;
-      font-size: 14px;
-      cursor: pointer;
-      border: 2px solid transparent;
-      background: transparent;
-      transition: background-color 0.15s ease-in-out, color 0.15s ease-in-out, border-color 0.15s ease-in-out;
-    }
-    .btn-start { border-color: #c3e88d; color: #c3e88d; }
-    .btn-start:hover { background-color: #c3e88d; color: #191919; }
-    .btn-stop { border-color: #f07178; color: #f07178; }
-    .btn-stop:hover { background-color: #f07178; color: #191919; }
-    .btn-restart { border-color: #ffcb6b; color: #ffcb6b; }
-    .btn-restart:hover { background-color: #ffcb6b; color: #191919; }
-    
-    .btn:disabled {
-      opacity: 0.4;
-      cursor: not-allowed;
-    }
-    .data-table {
-      width: 100%;
-      border-collapse: collapse;
-    }
-    .data-table td {
-      padding: 10px 0;
-      border-bottom: 1px solid #333333;
-      font-size: 14px;
-    }
-    .data-table tr:last-child td {
-      border-bottom: none;
-    }
-    .data-label {
-      color: #9e9e9e;
-    }
-    .data-value {
-      text-align: right;
-      font-weight: 600;
-      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-      color: #c6c6c6;
-    }
-    .progress-outer {
-      background-color: #191919;
-      border: 1px solid #333333;
-      height: 10px;
-      border-radius: 5px;
-      overflow: hidden;
-      margin-top: 8px;
-    }
-    .progress-inner {
-      background-color: #c792ea;
-      height: 100%;
-      width: 0%;
-      transition: width 0.4s ease-in-out;
-    }
-    .progress-inner.cache-gpu { background-color: #c3e88d; }
-    .progress-inner.cache-cpu { background-color: #82aaff; }
-    .progress-inner.gpu-load { background-color: #c792ea; }
+// Retrieve systemd journalctl daemon logs
+app.get("/api/vllm/logs", (req, res) => {
+  try {
+    const linesVal = parseInt(req.query.lines, 10);
+    const lines =
+      !isNaN(linesVal) && linesVal > 0 && linesVal <= 1000 ? linesVal : 100;
 
-    .gpus-container {
-      display: grid;
-      grid-template-columns: repeat(2, 1fr);
-      gap: 16px;
-    }
-    @media (max-width: 600px) {
-      .gpus-container {
-        grid-template-columns: 1fr;
-      }
-    }
-    .gpu-box {
-      background-color: #191919;
-      border: 1px solid #333333;
-      border-radius: 8px;
-      padding: 14px;
-    }
-    .message-banner {
-      display: none;
-      padding: 12px;
-      border-radius: 8px;
-      margin-bottom: 20px;
-      font-size: 14px;
-      font-weight: 600;
-      text-align: center;
-    }
-    .banner-success { background-color: #223321; color: #c3e88d; border: 1px solid #c3e88d; }
-    .banner-error { background-color: #3a2125; color: #f07178; border: 1px solid #f07178; }
-  </style>
-</head>
-<body>
-  <div class="container">
-    <header>
-      <div>
-        <h1>vLLM Dual-GPU Server Manager & Monitor</h1>
-        <div class="last-updated">System monitoring active (port 8001)</div>
-      </div>
-      <div id="service-badge" class="status-badge status-inactive">offline</div>
-    </header>
-
-    <div id="message-box" class="message-banner"></div>
-
-    <div class="grid">
-      <!-- CONTROL PANEL CARD -->
-      <div class="card">
-        <div class="card-title">Server Controls & Status</div>
-        <table class="data-table">
-          <tr>
-            <td class="data-label">Systemd Service Status</td>
-            <td class="data-value" id="service-text">Checking...</td>
-          </tr>
-          <tr>
-            <td class="data-label">vLLM Engine Status</td>
-            <td class="data-value" id="engine-text">Checking...</td>
-          </tr>
-          <tr>
-            <td class="data-label">Active Model</td>
-            <td class="data-value" id="param-model" style="font-size: 12px; word-break: break-all;">Loading...</td>
-          </tr>
-          <tr>
-            <td class="data-label">Tensor Parallel Size</td>
-            <td class="data-value" id="param-tp">Loading...</td>
-          </tr>
-          <tr>
-            <td class="data-label">Max Model Context</td>
-            <td class="data-value" id="param-max-len">Loading...</td>
-          </tr>
-          <tr>
-            <td class="data-label">KV Cache Format</td>
-            <td class="data-value" id="param-kv">Loading...</td>
-          </tr>
-          <tr>
-            <td class="data-label">Execution Mode</td>
-            <td class="data-value" id="param-eager">Loading...</td>
-          </tr>
-        </table>
-        <div class="btn-group">
-          <button id="btn-start" class="btn btn-start" onclick="sendControl('start')">Start</button>
-          <button id="btn-stop" class="btn btn-stop" onclick="sendControl('stop')">Stop</button>
-          <button id="btn-restart" class="btn btn-restart" onclick="sendControl('restart')">Restart</button>
-        </div>
-      </div>
-
-      <!-- PERFORMANCE METRICS CARD -->
-      <div class="card">
-        <div class="card-title">vLLM Live Cache & Token Statistics</div>
-        <table class="data-table">
-          <tr>
-            <td class="data-label">Max GPU Context Tokens</td>
-            <td class="data-value" id="metric-max-context">0</td>
-          </tr>
-          <tr>
-            <td class="data-label">Current Total Tokens In-Use</td>
-            <td class="data-value" id="metric-current-tokens">0</td>
-          </tr>
-          <tr>
-            <td class="data-label">GPU KV Cache Usage</td>
-            <td class="data-value">
-              <span id="metric-gpu-cache-perc">0%</span>
-              <div class="progress-outer"><div id="bar-gpu-cache" class="progress-inner cache-gpu"></div></div>
-            </td>
-          </tr>
-          <tr>
-            <td class="data-label">CPU Offload Cache Usage</td>
-            <td class="data-value">
-              <span id="metric-cpu-cache-perc">0%</span>
-              <div class="progress-outer"><div id="bar-cpu-cache" class="progress-inner cache-cpu"></div></div>
-            </td>
-          </tr>
-          <tr>
-            <td class="data-label">Total Prompts Received</td>
-            <td class="data-value" id="metric-prompts">0</td>
-          </tr>
-          <tr>
-            <td class="data-label">Total Generated Tokens</td>
-            <td class="data-value" id="metric-generations">0</td>
-          </tr>
-        </table>
-      </div>
-    </div>
-
-    <div class="grid">
-      <!-- SYSTEM CPU HEALTH -->
-      <div class="card">
-        <div class="card-title">Host CPU & SSD Storage Health</div>
-        <table class="data-table">
-          <tr>
-            <td class="data-label">CPU Core Layout</td>
-            <td class="data-value" id="cpu-layout">Loading...</td>
-          </tr>
-          <tr>
-            <td class="data-label">CPU Utilization</td>
-            <td class="data-value" id="cpu-util">0%</td>
-          </tr>
-          <tr>
-            <td class="data-label">CPU Package Temperature</td>
-            <td class="data-value" id="cpu-temp">0 Celsius</td>
-          </tr>
-          <tr>
-            <td class="data-label">SSD Mount Point</td>
-            <td class="data-value" id="ssd-mount">Loading...</td>
-          </tr>
-          <tr>
-            <td class="data-label">SSD Storage Space</td>
-            <td class="data-value" id="ssd-space">Loading...</td>
-          </tr>
-          <tr>
-            <td class="data-label">SSD Disk Utilization</td>
-            <td class="data-value">
-              <span id="ssd-util-perc">0%</span>
-              <div class="progress-outer"><div id="bar-ssd" class="progress-inner gpu-load"></div></div>
-            </td>
-          </tr>
-        </table>
-      </div>
-
-      <!-- SYSTEM GPU HEALTH -->
-      <div class="card">
-        <div class="card-title">NVIDIA Physical GPU Clusters</div>
-        <div class="gpus-container" id="gpus-container">
-          <div class="gpu-box">
-            <div style="font-weight: 600; margin-bottom: 8px;">GPU 0: Loading...</div>
-            <div style="font-size: 13px; color: #9ca3af;">Usage: 0%</div>
-            <div style="font-size: 13px; color: #9ca3af;">Temp: 0 Celsius</div>
-          </div>
-          <div class="gpu-box">
-            <div style="font-weight: 600; margin-bottom: 8px;">GPU 1: Loading...</div>
-            <div style="font-size: 13px; color: #9ca3af;">Usage: 0%</div>
-            <div style="font-size: 13px; color: #9ca3af;">Temp: 0 Celsius</div>
-          </div>
-        </div>
-      </div>
-    </div>
-  </div>
-
-  <script>
-    const btnStart = document.getElementById('btn-start');
-    const btnStop = document.getElementById('btn-stop');
-    const btnRestart = document.getElementById('btn-restart');
-    const messageBox = document.getElementById('message-box');
-
-    function showMessage(text, isError = false) {
-      messageBox.textContent = text;
-      messageBox.className = 'message-banner ' + (isError ? 'banner-error' : 'banner-success');
-      messageBox.style.display = 'block';
-      setTimeout(() => {
-        messageBox.style.display = 'none';
-      }, 5000);
-    }
-
-    async function sendControl(action) {
-      btnStart.disabled = true;
-      btnStop.disabled = true;
-      btnRestart.disabled = true;
-      showMessage('Sending systemd ' + action + ' command...');
-      
-      try {
-        const response = await fetch('/api/vllm/' + action, { method: 'POST' });
-        const data = await response.json();
-        if (data.success) {
-          showMessage('Success: ' + data.message);
-        } else {
-          showMessage('Error: ' + data.error, true);
+    exec(
+      `journalctl -u vllm.service -n ${lines} --no-pager`,
+      (err, stdout, stderr) => {
+        if (err) {
+          return res
+            .status(500)
+            .json({ success: false, error: err.message, stderr });
         }
-      } catch (err) {
-        showMessage('Network error executing command', true);
-      }
-      
-      setTimeout(updateStats, 1500);
-    }
-
-    async function updateStats() {
-      try {
-        const response = await fetch('/stats');
-        const data = await response.json();
-
-        // Service Badge
-        const badge = document.getElementById('service-badge');
-        badge.textContent = data.service_status;
-        if (data.service_status === 'active') {
-          badge.className = 'status-badge status-active';
-        } else if (data.service_status === 'inactive' || data.service_status === 'failed') {
-          badge.className = 'status-badge status-inactive';
-        } else {
-          badge.className = 'status-badge status-loading';
-        }
-
-        // Button states & Visibility conditions
-        if (data.service_status === 'active') {
-          btnStart.style.display = 'none';
-          btnStop.style.display = 'inline-block';
-          btnRestart.style.display = 'inline-block';
-          
-          btnStart.disabled = true;
-          btnStop.disabled = false;
-          btnRestart.disabled = false;
-        } else if (data.service_status === 'inactive' || data.service_status === 'failed') {
-          btnStart.style.display = 'inline-block';
-          btnStop.style.display = 'none';
-          btnRestart.style.display = 'none';
-          
-          btnStart.disabled = false;
-          btnStop.disabled = true;
-          btnRestart.disabled = true;
-        } else {
-          // activating, deactivating, etc.
-          btnStart.style.display = 'none';
-          btnStop.style.display = 'none';
-          btnRestart.style.display = 'none';
-          
-          btnStart.disabled = true;
-          btnStop.disabled = true;
-          btnRestart.disabled = true;
-        }
-
-        // Table
-        document.getElementById('service-text').textContent = data.service_status;
-        document.getElementById('engine-text').textContent = data.vllm.status;
-        document.getElementById('param-model').textContent = data.parameters.model;
-        document.getElementById('param-tp').textContent = data.parameters.tensor_parallel_size;
-        document.getElementById('param-max-len').textContent = data.parameters.max_model_len;
-        document.getElementById('param-kv').textContent = data.parameters.kv_cache_dtype;
-        document.getElementById('param-eager').textContent = data.parameters.enforce_eager === 'Enabled' ? 'Eager Mode' : 'CUDA Graphs';
-
-        // Cache and tokens
-        document.getElementById('metric-max-context').textContent = data.vllm.max_context_tokens_gpu.toLocaleString();
-        document.getElementById('metric-current-tokens').textContent = data.vllm.current_context_tokens_total.toLocaleString();
-        
-        document.getElementById('metric-gpu-cache-perc').textContent = data.vllm.gpu_cache_usage_percentage + '%';
-        document.getElementById('bar-gpu-cache').style.width = data.vllm.gpu_cache_usage_percentage + '%';
-        
-        document.getElementById('metric-cpu-cache-perc').textContent = data.vllm.cpu_cache_usage_percentage + '%';
-        document.getElementById('bar-cpu-cache').style.width = data.vllm.cpu_cache_usage_percentage + '%';
-
-        document.getElementById('metric-prompts').textContent = data.vllm.prompt_tokens_total.toLocaleString();
-        document.getElementById('metric-generations').textContent = data.vllm.generation_tokens_total.toLocaleString();
-
-        // CPU
-        document.getElementById('cpu-layout').textContent = 'AMD/Intel Hardware Cluster';
-        document.getElementById('cpu-util').textContent = data.cpu.usage_percentage + '%';
-        document.getElementById('cpu-temp').textContent = (data.cpu.temperature_celsius !== null ? data.cpu.temperature_celsius + ' Celsius' : 'N/A');
-
-        // SSD
-        if (data.ssd) {
-          document.getElementById('ssd-mount').textContent = data.ssd.mount_point;
-          document.getElementById('ssd-space').textContent = data.ssd.used_gb + ' / ' + data.ssd.total_gb + ' (Free: ' + data.ssd.free_gb + ')';
-          document.getElementById('ssd-util-perc').textContent = data.ssd.use_percentage + '%';
-          document.getElementById('bar-ssd').style.width = data.ssd.use_percentage + '%';
-        }
-
-        // GPUs
-        const gpusContainer = document.getElementById('gpus-container');
-        gpusContainer.innerHTML = '';
-        if (data.gpus && data.gpus.length > 0) {
-          data.gpus.forEach(gpu => {
-            const memUsedGb = (gpu.memory_used_mb / 1024).toFixed(1);
-            const memTotalGb = (gpu.memory_total_mb / 1024).toFixed(1);
-            gpusContainer.innerHTML += \`
-              <div class="gpu-box">
-                <div style="font-weight: 600; margin-bottom: 8px;">GPU \${gpu.index}: \${gpu.name}</div>
-                <div style="font-size: 13px; color: #9ca3af; margin-bottom: 4px;">Utilization: \${gpu.usage_percentage}%</div>
-                <div style="font-size: 13px; color: #9ca3af; margin-bottom: 4px;">VRAM: \${memUsedGb} GB / \${memTotalGb} GB</div>
-                <div style="font-size: 13px; color: #9ca3af; margin-bottom: 8px;">Temperature: \${gpu.temperature_celsius} Celsius</div>
-                <div class="progress-outer"><div class="progress-inner gpu-load" style="width: \${gpu.usage_percentage}%"></div></div>
-              </div>
-            \`;
-          });
-        } else {
-          gpusContainer.innerHTML = '<div style="color: #ef4444; font-size: 14px; font-weight: 600;">No NVIDIA GPUs Detected or driver querying failed</div>';
-        }
-
-      } catch (err) {
-        console.error('Error fetching stats:', err);
-      }
-    }
-
-    setInterval(updateStats, 2000);
-    updateStats();
-  </script>
-</body>
-</html>
-  `);
+        res.json({ success: true, logs: stdout });
+      },
+    );
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
 });
 
+// Run speed test sequentially across running services or specifically for a single port
+app.post("/api/vllm/test-speed", async (req, res) => {
+  try {
+    const reqPort = req.body.port;
+    if (reqPort) {
+      const port = parseInt(reqPort, 10);
+      const stats = await runSpeedTest(port);
+      return res.json({
+        success: true,
+        results: [
+          {
+            port: port,
+            model: await getLoadedModelName(port),
+            stats: stats,
+          },
+        ],
+      });
+    }
+
+    // Default: sequential speed benchmark across all running services in active config
+    const configsPath = path.join("/home/nicolas/vllm-server", "configs.json");
+    const activePath = path.join(
+      "/home/nicolas/vllm-server",
+      "active_config.json",
+    );
+
+    let configs = [];
+    if (fs.existsSync(configsPath)) {
+      configs = JSON.parse(fs.readFileSync(configsPath, "utf8"));
+    }
+
+    let selectedName = "Single 27B Coder";
+    if (fs.existsSync(activePath)) {
+      try {
+        const activeData = JSON.parse(fs.readFileSync(activePath, "utf8"));
+        if (activeData && activeData.name) {
+          selectedName = activeData.name;
+        }
+      } catch (e) {
+        // ignore
+      }
+    }
+
+    const config = configs.find((c) => c.name === selectedName) || configs[0];
+    const results = [];
+
+    if (config && config.services) {
+      for (const service of config.services) {
+        const port = service.vllm_arguments.port || 8000;
+        try {
+          const stats = await runSpeedTest(port);
+          results.push({
+            port: port,
+            model: service.vllm_arguments.model,
+            stats: stats,
+          });
+        } catch (err) {
+          results.push({
+            port: port,
+            model: service.vllm_arguments.model,
+            error: err.message,
+          });
+        }
+      }
+    }
+
+    res.json({ success: true, results });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// Configs API Endpoints
+app.get("/api/configs", (req, res) => {
+  try {
+    const configsPath = path.join("/home/nicolas/vllm-server", "configs.json");
+    const activePath = path.join(
+      "/home/nicolas/vllm-server",
+      "active_config.json",
+    );
+
+    if (!fs.existsSync(configsPath)) {
+      return res
+        .status(404)
+        .json({ success: false, error: "configs.json not found" });
+    }
+
+    const configs = JSON.parse(fs.readFileSync(configsPath, "utf8"));
+    let selected = configs[0]?.name || "";
+
+    if (fs.existsSync(activePath)) {
+      try {
+        const activeData = JSON.parse(fs.readFileSync(activePath, "utf8"));
+        if (activeData && activeData.name) {
+          selected = activeData.name;
+        }
+      } catch (e) {
+        // ignore
+      }
+    }
+
+    res.json({
+      success: true,
+      configs: configs.map((c) => ({
+        name: c.name,
+        description: c.description,
+      })),
+      selected,
+    });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+app.post("/api/configs/select", (req, res) => {
+  try {
+    const { name } = req.body;
+    if (!name) {
+      return res
+        .status(400)
+        .json({ success: false, error: "Missing configuration name" });
+    }
+
+    const configsPath = path.join("/home/nicolas/vllm-server", "configs.json");
+    const configs = JSON.parse(fs.readFileSync(configsPath, "utf8"));
+    const exists = configs.some((c) => c.name === name);
+
+    if (!exists) {
+      return res
+        .status(400)
+        .json({ success: false, error: "Configuration name does not exist" });
+    }
+
+    const activePath = path.join(
+      "/home/nicolas/vllm-server",
+      "active_config.json",
+    );
+    fs.writeFileSync(activePath, JSON.stringify({ name }, null, 2));
+
+    res.json({ success: true, message: `Configuration changed to ${name}` });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// Fallback: serve index.html for unknown routes
+app.get("*", (req, res) => {
+  res.sendFile(path.resolve("web_view/index.html"));
+});
+
+// App listening
 app.listen(PORT, "0.0.0.0", () => {
-  console.log(
-    `Express wrapped monitor server is running on http://0.0.0.0:${PORT}`,
-  );
+  console.log(`Express dashboard server running on http://0.0.0.0:${PORT}`);
 });
