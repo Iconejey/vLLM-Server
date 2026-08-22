@@ -302,6 +302,9 @@ function getLoadedModelName(port) {
         host: "127.0.0.1",
         port: port,
         path: "/v1/models",
+        headers: {
+          Authorization: "Bearer sk-qwen-dual-gpu-secure-2026",
+        },
         timeout: 1500,
       },
       (res) => {
