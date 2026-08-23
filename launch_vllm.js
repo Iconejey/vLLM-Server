@@ -62,27 +62,80 @@ try {
         .filter(Boolean)
         .join(" ");
 
-      // Append default extra arguments
-      if (!args.includes("--api-key")) {
-        args += ' --api-key "$VLLM_API_KEY"';
-      }
-      if (!args.includes("--enable-auto-tool-choice")) {
-        args += " --enable-auto-tool-choice";
-      }
-      if (!args.includes("--tool-call-parser")) {
-        args += " --tool-call-parser hermes";
+      const isDiffusion =
+        service.vllm_arguments.diffusion_load_format === "diffusers" ||
+        service.vllm_arguments.omni === true;
+
+      if (index > 0) {
+        const prevService = config.services[index - 1];
+        const prevPort = prevService.vllm_arguments.port;
+        if (prevPort) {
+          startCommands.push(
+            'echo "Waiting for service on port ' +
+              prevPort +
+              " (PID $pid_" +
+              (index - 1) +
+              ') to start serving..."',
+            'while ! timeout 1 bash -c "cat < /dev/null > /dev/tcp/127.0.0.1/' +
+              prevPort +
+              '" 2>/dev/null; do',
+            "  if ! kill -0 $pid_" + (index - 1) + " 2>/dev/null; then",
+            '    echo "Previous service on port ' +
+              prevPort +
+              " (PID $pid_" +
+              (index - 1) +
+              ') died before becoming healthy!"',
+            "    exit 1",
+            "  fi",
+            "  sleep 2",
+            "done",
+            'echo "Service on port ' +
+              prevPort +
+              ' is online. Proceeding to launch next service..."',
+          );
+        }
       }
 
-      startCommands.push(
-        `${envs} python3 -m vllm.entrypoints.openai.api_server ${args} > vllm_service_${index}.log 2>&1 &`,
-      );
+      if (isDiffusion) {
+        startCommands.push(
+          `${envs} python3 serve_diffusion.py ${args} > vllm_service_${index}.log 2>&1 &`,
+          `pid_${index}=$!`,
+        );
+      } else {
+        // Append default extra arguments
+        if (!args.includes("--api-key")) {
+          args += ' --api-key "$VLLM_API_KEY"';
+        }
+        if (!args.includes("--enable-auto-tool-choice")) {
+          args += " --enable-auto-tool-choice";
+        }
+        if (!args.includes("--tool-call-parser")) {
+          args += " --tool-call-parser hermes";
+        }
+
+        startCommands.push(
+          `${envs} python3 -m vllm.entrypoints.openai.api_server ${args} > vllm_service_${index}.log 2>&1 &`,
+          `pid_${index}=$!`,
+        );
+      }
     });
 
+    const pidsList = config.services.map((_, idx) => `\$pid_${idx}`).join(" ");
     console.log(startCommands.join("\n"));
     console.log(`
-trap "echo Stopping services...; kill \\$(jobs -p) 2>/dev/null; exit" SIGINT SIGTERM
-echo "Both services running in background. Waiting..."
-wait
+trap "echo Stopping services...; kill ${pidsList} 2>/dev/null; exit" SIGINT SIGTERM
+echo "Both services running in background. Monitoring..."
+pids="${pidsList}"
+while true; do
+  for pid in \$pids; do
+    if ! kill -0 \$pid 2>/dev/null; then
+      echo "Service with PID \$pid has stopped. Stopping all other services..."
+      kill \$pids 2>/dev/null
+      exit 1
+    fi
+  done
+  sleep 2
+done
 `);
   }
 } catch (err) {

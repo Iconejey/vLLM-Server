@@ -4,3 +4,5 @@ venv/
 *.log
 vllm_service_*.log
 configs.json
+Dhanishtha-nsfw-INT4/
+Dhanishtha-nsfw-*/

@@ -419,19 +419,39 @@ async function triggerSpeedTest(port) {
       data.results &&
       data.results.length > 0
     ) {
-      const stats = data.results[0].stats;
-      speedTestResults[port] = `
-        <div class="speed-metric-grid">
-          <div class="speed-metric-item">
-            <span class="label">Time to First Token (TTFT)</span>
-            <span class="val">${stats.ttft_ms.toFixed(1)} ms</span>
+      const resultObj = data.results[0];
+      const stats = resultObj.stats;
+      const isImage = resultObj.type === "image";
+
+      if (isImage) {
+        // Render image generation time formatted as "4.6s"
+        const genTimeSec =
+          stats.generation_time_s !== undefined
+            ? stats.generation_time_s
+            : stats.ttft_ms / 1000;
+        speedTestResults[port] = `
+          <div class="speed-metric-grid">
+            <div class="speed-metric-item" style="grid-column: span 2;">
+              <span class="label">Generation Time</span>
+              <span class="val">${genTimeSec.toFixed(1)}s</span>
+            </div>
           </div>
-          <div class="speed-metric-item">
-            <span class="label">Token Speed</span>
-            <span class="val">${stats.tokens_per_second.toFixed(2)} tok/sec</span>
+        `;
+      } else {
+        // Render text model token speed and TTFT metrics
+        speedTestResults[port] = `
+          <div class="speed-metric-grid">
+            <div class="speed-metric-item">
+              <span class="label">Time to First Token (TTFT)</span>
+              <span class="val">${stats.ttft_ms.toFixed(1)} ms</span>
+            </div>
+            <div class="speed-metric-item">
+              <span class="label">Token Speed</span>
+              <span class="val">${stats.tokens_per_second.toFixed(2)} tok/sec</span>
+            </div>
           </div>
-        </div>
-      `;
+        `;
+      }
     } else {
       const errMsg =
         data && data.error ? data.error : `Status ${response.status}`;
