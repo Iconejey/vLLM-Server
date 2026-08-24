@@ -1,0 +1,549 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>vLLM Image Generation App</title>
+    <link
+      rel="icon"
+      type="image/png"
+      href="https://icons.ngwy.fr/maskable/memory/c792ea/131313/512/512"
+    />
+    <style>
+      :root {
+        --bg: #191919;
+        --fg: #c6c6c6;
+        --border-color: #2e2e2e;
+        --card-bg: #202020;
+        --color-magenta: #c792ea;
+        --color-white: #e5e5e5;
+        --color-gray: #737373;
+        --color-red: #f07178;
+        --color-green: #c3e88d;
+        --color-blue: #82aaff;
+      }
+
+      * {
+        box-sizing: border-box;
+        margin: 0;
+        padding: 0;
+      }
+
+      body {
+        font-family:
+          -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica,
+          Arial, sans-serif;
+        background-color: var(--bg);
+        color: var(--fg);
+        padding: 24px;
+        line-height: 1.5;
+      }
+
+      .container {
+        max-width: 1100px;
+        margin: 0 auto;
+      }
+
+      header {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        margin-bottom: 24px;
+        border-bottom: 1px solid var(--border-color);
+        padding-bottom: 16px;
+      }
+
+      h1 {
+        font-size: 24px;
+        color: var(--color-white);
+      }
+
+      .model-badge {
+        background-color: var(--card-bg);
+        border: 1px solid var(--color-magenta);
+        color: var(--color-magenta);
+        padding: 6px 12px;
+        border-radius: 20px;
+        font-size: 13px;
+        font-weight: 600;
+      }
+
+      .btn-back {
+        color: var(--fg);
+        text-decoration: none;
+        font-size: 14px;
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+      }
+
+      .btn-back:hover {
+        color: var(--color-magenta);
+      }
+
+      .app-layout {
+        display: grid;
+        grid-template-columns: 1fr;
+        gap: 24px;
+      }
+
+      @media (min-width: 768px) {
+        .app-layout {
+          grid-template-columns: 1.2fr 1fr;
+        }
+      }
+
+      .image-panel {
+        background-color: var(--card-bg);
+        border: 1px solid var(--border-color);
+        border-radius: 12px;
+        padding: 16px;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        min-height: 400px;
+        position: relative;
+      }
+
+      .image-wrapper {
+        width: 100%;
+        aspect-ratio: 1 / 1;
+        max-width: 512px;
+        background-color: #252525;
+        border: 2px dashed #3a3a3a;
+        border-radius: 8px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        overflow: hidden;
+        position: relative;
+      }
+
+      .image-placeholder {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        color: var(--color-gray);
+        gap: 12px;
+        text-align: center;
+        padding: 20px;
+      }
+
+      .placeholder-icon {
+        width: 64px;
+        height: 64px;
+        fill: #444444;
+      }
+
+      .image-display {
+        width: 100%;
+        height: 100%;
+        object-fit: contain;
+      }
+
+      .action-row {
+        margin-top: 16px;
+        width: 100%;
+        display: flex;
+        justify-content: center;
+        gap: 12px;
+      }
+
+      .controls-panel {
+        background-color: var(--card-bg);
+        border: 1px solid var(--border-color);
+        border-radius: 12px;
+        padding: 20px;
+        display: flex;
+        flex-direction: column;
+        gap: 16px;
+      }
+
+      .form-group {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+      }
+
+      label {
+        font-size: 13px;
+        font-weight: 600;
+        color: var(--color-white);
+      }
+
+      textarea,
+      select,
+      input {
+        background-color: var(--bg);
+        border: 1px solid var(--border-color);
+        border-radius: 6px;
+        color: var(--color-white);
+        padding: 10px;
+        font-family: inherit;
+        font-size: 14px;
+        outline: none;
+      }
+
+      textarea:focus,
+      select:focus,
+      input:focus {
+        border-color: var(--color-magenta);
+      }
+
+      textarea {
+        resize: vertical;
+        min-height: 80px;
+      }
+
+      .form-row {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 12px;
+      }
+
+      .btn {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        padding: 12px 24px;
+        border-radius: 6px;
+        font-size: 15px;
+        font-weight: 600;
+        cursor: pointer;
+        background-color: transparent;
+        transition: all 0.2s ease;
+      }
+
+      .btn-generate {
+        border: 2px solid var(--color-magenta);
+        color: var(--color-magenta);
+      }
+
+      .btn-generate:hover:not(:disabled) {
+        background-color: var(--color-magenta);
+        color: #131313;
+      }
+
+      .btn-generate:disabled {
+        opacity: 0.5;
+        cursor: not-allowed;
+      }
+
+      .btn-download {
+        border: 2px solid var(--color-green);
+        color: var(--color-green);
+        text-decoration: none;
+      }
+
+      .btn-download:hover {
+        background-color: var(--color-green);
+        color: #131313;
+      }
+
+      .btn-download.disabled {
+        opacity: 0.4;
+        pointer-events: none;
+        cursor: not-allowed;
+      }
+
+      .error-box {
+        background-color: rgba(240, 113, 120, 0.1);
+        border: 1px solid var(--color-red);
+        color: var(--color-red);
+        padding: 12px;
+        border-radius: 6px;
+        font-size: 13px;
+        display: none;
+        word-break: break-word;
+      }
+
+      .loader {
+        display: none;
+        border: 3px solid #333;
+        border-radius: 50%;
+        border-top: 3px solid var(--color-magenta);
+        width: 24px;
+        height: 24px;
+        animation: spin 1s linear infinite;
+        margin-right: 8px;
+      }
+
+      @keyframes spin {
+        0% {
+          transform: rotate(0deg);
+        }
+        100% {
+          transform: rotate(360deg);
+        }
+      }
+
+      .generating-indicator {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="container">
+      <header>
+        <div>
+          <a href="/" class="btn-back">
+            <svg
+              style="width: 16px; height: 16px; fill: currentColor"
+              viewBox="0 0 24 24"
+            >
+              <path
+                d="M20 11H7.83l5.59-5.59L12 4l-8 8 8 8 1.41-1.41L7.83 13H20v-2z"
+              />
+            </svg>
+            Back to Dashboard
+          </a>
+          <h1 style="margin-top: 8px">vLLM Image Generator</h1>
+        </div>
+        <div id="model-badge" class="model-badge">Loading...</div>
+      </header>
+
+      <div class="app-layout">
+        <!-- Image Display Panel -->
+        <div class="image-panel">
+          <div class="image-wrapper">
+            <div id="placeholder" class="image-placeholder">
+              <svg viewBox="0 0 24 24" class="placeholder-icon">
+                <path
+                  d="M21 19V5c0-1.1-.9-2-2-2H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2zM8.5 13.5l2.5 3.01L14.5 12l4.5 6H5l3.5-4.5z"
+                />
+              </svg>
+              <p id="placeholder-text">Generated image will appear here</p>
+            </div>
+            <img
+              id="image-display"
+              class="image-display"
+              style="display: none"
+              alt="Generated Image"
+            />
+          </div>
+
+          <div class="action-row">
+            <a
+              id="btn-download"
+              class="btn btn-download disabled"
+              href="#"
+              download="generated-image.png"
+            >
+              <svg
+                style="
+                  width: 16px;
+                  height: 16px;
+                  fill: currentColor;
+                  margin-right: 6px;
+                  vertical-align: middle;
+                "
+                viewBox="0 0 24 24"
+              >
+                <path
+                  d="M19.35 10.04C18.67 6.59 15.64 4 12 4 9.11 4 6.6 5.64 5.35 8.04 2.34 8.36 0 10.91 0 14c0 3.31 2.69 6 6 6h13c2.76 0 5-2.24 5-5 0-2.64-2.05-4.78-4.65-4.96zM17 13l-5 5-5-5h3V9h4v4h3z"
+                />
+              </svg>
+              Download Image
+            </a>
+          </div>
+        </div>
+
+        <!-- Controls Panel -->
+        <div class="controls-panel">
+          <div id="error-box" class="error-box"></div>
+
+          <div class="form-group">
+            <label for="prompt">Prompt</label>
+            <textarea
+              id="prompt"
+              placeholder="Describe the image you want to generate..."
+            ></textarea>
+          </div>
+
+          <div class="form-group">
+            <label for="negative-prompt">Negative Prompt (Optional)</label>
+            <textarea
+              id="negative-prompt"
+              placeholder="Elements to exclude from the image..."
+            ></textarea>
+          </div>
+
+          <div class="form-row">
+            <div class="form-group">
+              <label for="size">Dimensions</label>
+              <select id="size">
+                <option value="1024x1024" selected>1024 x 1024</option>
+                <option value="512x512">512 x 512</option>
+                <option value="768x768">768 x 768</option>
+              </select>
+            </div>
+
+            <div class="form-group">
+              <label for="steps">Inference Steps</label>
+              <input type="number" id="steps" min="1" max="100" value="30" />
+            </div>
+          </div>
+
+          <div class="form-group">
+            <label id="guidance-label" for="guidance"
+              >Guidance Scale: 7.5</label
+            >
+            <input
+              type="range"
+              id="guidance"
+              min="1.0"
+              max="20.0"
+              step="0.5"
+              value="7.5"
+              style="accent-color: var(--color-magenta)"
+            />
+          </div>
+
+          <button id="btn-generate" class="btn btn-generate">
+            Generate Image
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <script>
+      // Get parameters
+      const params = new URLSearchParams(window.location.search);
+      const port = params.get("port");
+      const modelName = params.get("model")
+        ? decodeURIComponent(params.get("model"))
+        : "Stable Diffusion Model";
+
+      // Set model title
+      document.getElementById("model-badge").innerText =
+        `${modelName} (Port ${port || "?"})`;
+
+      // Elements
+      const promptInput = document.getElementById("prompt");
+      const negPromptInput = document.getElementById("negative-prompt");
+      const sizeInput = document.getElementById("size");
+      const stepsInput = document.getElementById("steps");
+      const guidanceInput = document.getElementById("guidance");
+      const guidanceLabel = document.getElementById("guidance-label");
+      const btnGenerate = document.getElementById("btn-generate");
+      const btnDownload = document.getElementById("btn-download");
+      const placeholder = document.getElementById("placeholder");
+      const placeholderText = document.getElementById("placeholder-text");
+      const imageDisplay = document.getElementById("image-display");
+      const errorBox = document.getElementById("error-box");
+
+      // Update Guidance label
+      guidanceInput.addEventListener("input", () => {
+        guidanceLabel.innerText = `Guidance Scale: ${guidanceInput.value}`;
+      });
+
+      // Generate handler
+      btnGenerate.addEventListener("click", async () => {
+        const prompt = promptInput.value.trim();
+        if (!prompt) {
+          showError("Please enter a prompt.");
+          return;
+        }
+
+        if (!port) {
+          showError(
+            "Invalid configuration: No port specified in URL parameters.",
+          );
+          return;
+        }
+
+        // Prepare UI state
+        showError(null);
+        btnGenerate.disabled = true;
+        btnGenerate.innerHTML = `
+        <span class="generating-indicator">
+          <span class="loader" style="display: block;"></span>
+          Generating...
+        </span>
+      `;
+        placeholderText.innerText = "Generating image, please wait...";
+        placeholder.style.display = "flex";
+        imageDisplay.style.display = "none";
+        btnDownload.classList.add("disabled");
+        btnDownload.href = "#";
+
+        try {
+          const payload = {
+            port: parseInt(port),
+            prompt: prompt,
+            negative_prompt: negPromptInput.value.trim() || undefined,
+            num_inference_steps: parseInt(stepsInput.value) || 30,
+            guidance_scale: parseFloat(guidanceInput.value) || 7.5,
+            size: sizeInput.value,
+          };
+
+          const response = await fetch("/api/image/generate", {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+            },
+            body: JSON.stringify(payload),
+          });
+
+          const data = await response.json();
+
+          if (
+            response.ok &&
+            data.success &&
+            data.data &&
+            data.data.data &&
+            data.data.data.length > 0
+          ) {
+            const imageUrl =
+              data.data.data[0].url || data.data.data[0].b64_json;
+
+            if (imageUrl) {
+              // Ensure b64 is formatted if needed, but url should already have dataURI
+              let finalUrl = imageUrl;
+              if (
+                !imageUrl.startsWith("data:") &&
+                !imageUrl.startsWith("http")
+              ) {
+                // assume raw base64
+                finalUrl = `data:image/png;base64,${imageUrl}`;
+              }
+
+              imageDisplay.src = finalUrl;
+              imageDisplay.style.display = "block";
+              placeholder.style.display = "none";
+
+              // Enable download
+              btnDownload.href = finalUrl;
+              btnDownload.classList.remove("disabled");
+            } else {
+              throw new Error("No image URL or data returned by server");
+            }
+          } else {
+            const errorMsg = data.error || "Failed to generate image";
+            throw new Error(errorMsg);
+          }
+        } catch (err) {
+          showError(err.message || err);
+          placeholderText.innerText = "Generation failed";
+        } finally {
+          btnGenerate.disabled = false;
+          btnGenerate.innerText = "Generate Image";
+        }
+      });
+
+      function showError(msg) {
+        if (msg) {
+          errorBox.innerText = msg;
+          errorBox.style.display = "block";
+        } else {
+          errorBox.style.display = "none";
+          errorBox.innerText = "";
+        }
+      }
+    </script>
+  </body>
+</html>

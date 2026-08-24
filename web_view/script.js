@@ -370,10 +370,18 @@ function renderServiceCards(services, systemGpus, isStartingGlobal) {
       ? "display: block;"
       : "display: none;";
 
+    const isImage = srv.type === "image";
+    const useAppButtonHtml = isImage
+      ? `<button class="btn btn-use-app" ${isOffline ? "disabled" : ""} onclick="openImageApp(${srv.port}, '${encodeURIComponent(modelName)}')">Use App</button>`
+      : "";
+
     speedTestSec.innerHTML = `
+      <div style="display: flex; gap: 8px; flex-wrap: wrap;">
         <button class="btn btn-speed" ${isOffline || isTesting ? "disabled" : ""} onclick="triggerSpeedTest(${srv.port})">
           ${isTesting ? "Testing..." : `Test Speed (Port ${srv.port})`}
         </button>
+        ${useAppButtonHtml}
+      </div>
       <div id="speed-test-res-${srv.port}" class="speed-test-result" style="${testResultStyle}">
         ${testResultHtml || "<!-- Filled dynamically -->"}
       </div>
@@ -465,6 +473,14 @@ async function triggerSpeedTest(port) {
   }
 
   updateStats();
+}
+
+function openImageApp(port, encodedModelName) {
+  const modelName = decodeURIComponent(encodedModelName);
+  window.open(
+    `/image-gen.html?port=${port}&model=${encodeURIComponent(modelName)}`,
+    "_blank",
+  );
 }
 
 // Load logs from journalctl

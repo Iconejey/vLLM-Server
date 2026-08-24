@@ -1,9 +1,9 @@
-import express from 'express';
-import http from 'http';
-import os from 'os';
-import { exec, execSync } from 'child_process';
-import fs from 'fs';
-import path from 'path';
+import express from "express";
+import http from "http";
+import os from "os";
+import { exec, execSync } from "child_process";
+import fs from "fs";
+import path from "path";
 
 const app = express();
 const PORT = process.env.PORT || 8000;
@@ -12,745 +12,905 @@ const PORT = process.env.PORT || 8000;
 app.use(express.json());
 
 // Serve static UI elements from the web_view folder
-app.use(express.static(path.resolve('web_view')));
+app.use(express.static(path.resolve("web_view")));
 
 // Function to find AMD/Intel CPU temperature
 function getCpuTemperature() {
-	try {
-		const hwmonDir = '/sys/class/hwmon';
-		if (fs.existsSync(hwmonDir)) {
-			const dirs = fs.readdirSync(hwmonDir);
-			for (const dir of dirs) {
-				const namePath = path.join(hwmonDir, dir, 'name');
-				if (fs.existsSync(namePath)) {
-					const name = fs.readFileSync(namePath, 'utf8').trim();
-					if (name.includes('k10temp') || name.includes('coretemp') || name.includes('cpu')) {
-						const tempPath = path.join(hwmonDir, dir, 'temp1_input');
-						if (fs.existsSync(tempPath)) {
-							const rawTemp = parseInt(fs.readFileSync(tempPath, 'utf8').trim(), 10);
-							return parseFloat((rawTemp / 1000.0).toFixed(1));
-						}
-					}
-				}
-			}
-		}
-	} catch (err) {
-		// ignore
-	}
-	return null;
+  try {
+    const hwmonDir = "/sys/class/hwmon";
+    if (fs.existsSync(hwmonDir)) {
+      const dirs = fs.readdirSync(hwmonDir);
+      for (const dir of dirs) {
+        const namePath = path.join(hwmonDir, dir, "name");
+        if (fs.existsSync(namePath)) {
+          const name = fs.readFileSync(namePath, "utf8").trim();
+          if (
+            name.includes("k10temp") ||
+            name.includes("coretemp") ||
+            name.includes("cpu")
+          ) {
+            const tempPath = path.join(hwmonDir, dir, "temp1_input");
+            if (fs.existsSync(tempPath)) {
+              const rawTemp = parseInt(
+                fs.readFileSync(tempPath, "utf8").trim(),
+                10,
+              );
+              return parseFloat((rawTemp / 1000.0).toFixed(1));
+            }
+          }
+        }
+      }
+    }
+  } catch (err) {
+    // ignore
+  }
+  return null;
 }
 
 // Helper to get raw CPU tick counts
 function getCpuUsageSample() {
-	const cpus = os.cpus();
-	let totalIdle = 0;
-	let totalTick = 0;
-	for (const cpu of cpus) {
-		for (const type in cpu.times) {
-			totalTick += cpu.times[type];
-		}
-		totalIdle += cpu.times.idle;
-	}
-	return { idle: totalIdle, total: totalTick };
+  const cpus = os.cpus();
+  let totalIdle = 0;
+  let totalTick = 0;
+  for (const cpu of cpus) {
+    for (const type in cpu.times) {
+      totalTick += cpu.times[type];
+    }
+    totalIdle += cpu.times.idle;
+  }
+  return { idle: totalIdle, total: totalTick };
 }
 
 // Promise wrapper to calculate CPU usage over a short interval (e.g. 150ms)
 function getCpuUsage(intervalMs = 150) {
-	return new Promise(resolve => {
-		const start = getCpuUsageSample();
-		setTimeout(() => {
-			const end = getCpuUsageSample();
-			const idleDifference = end.idle - start.idle;
-			const totalDifference = end.total - start.total;
-			const usagePercentage = 100 - (totalDifference === 0 ? 0 : Math.round((100 * idleDifference) / totalDifference));
-			resolve(usagePercentage);
-		}, intervalMs);
-	});
+  return new Promise((resolve) => {
+    const start = getCpuUsageSample();
+    setTimeout(() => {
+      const end = getCpuUsageSample();
+      const idleDifference = end.idle - start.idle;
+      const totalDifference = end.total - start.total;
+      const usagePercentage =
+        100 -
+        (totalDifference === 0
+          ? 0
+          : Math.round((100 * idleDifference) / totalDifference));
+      resolve(usagePercentage);
+    }, intervalMs);
+  });
 }
 
 // Fetch SSD space allocation and usage
 function getSsdUsage() {
-	try {
-		const stdout = execSync('df -h /').toString();
-		const lines = stdout.trim().split('\n');
-		if (lines.length >= 2) {
-			const parts = lines[1].replace(/\s+/g, ' ').split(' ');
-			if (parts.length >= 5) {
-				return {
-					total_gb: parts[1],
-					used_gb: parts[2],
-					free_gb: parts[3],
-					use_percentage: parseInt(parts[4].replace('%', ''), 10),
-					mount_point: parts[5]
-				};
-			}
-		}
-	} catch (err) {
-		// ignore
-	}
-	return {
-		total_gb: 'N/A',
-		used_gb: 'N/A',
-		free_gb: 'N/A',
-		use_percentage: 0,
-		mount_point: '/'
-	};
+  try {
+    const stdout = execSync("df -h /").toString();
+    const lines = stdout.trim().split("\n");
+    if (lines.length >= 2) {
+      const parts = lines[1].replace(/\s+/g, " ").split(" ");
+      if (parts.length >= 5) {
+        return {
+          total_gb: parts[1],
+          used_gb: parts[2],
+          free_gb: parts[3],
+          use_percentage: parseInt(parts[4].replace("%", ""), 10),
+          mount_point: parts[5],
+        };
+      }
+    }
+  } catch (err) {
+    // ignore
+  }
+  return {
+    total_gb: "N/A",
+    used_gb: "N/A",
+    free_gb: "N/A",
+    use_percentage: 0,
+    mount_point: "/",
+  };
 }
 
 // Fetch stats of each GPU via nvidia-smi
 function getGpuStats() {
-	try {
-		const output = execSync('nvidia-smi --query-gpu=index,name,utilization.gpu,temperature.gpu,memory.total,memory.used --format=csv,noheader,nounits').toString();
-		const lines = output.trim().split('\n');
-		return lines
-			.map(line => {
-				const parts = line.split(',').map(part => part.trim());
-				if (parts.length >= 6) {
-					return {
-						index: parseInt(parts[0], 10),
-						name: parts[1],
-						utilization: parseInt(parts[2], 10),
-						temperature: parseInt(parts[3], 10),
-						memory_total: parseInt(parts[4], 10),
-						memory_used: parseInt(parts[5], 10)
-					};
-				}
-				return null;
-			})
-			.filter(Boolean);
-	} catch (err) {
-		return [];
-	}
+  try {
+    const output = execSync(
+      "nvidia-smi --query-gpu=index,name,utilization.gpu,temperature.gpu,memory.total,memory.used --format=csv,noheader,nounits",
+    ).toString();
+    const lines = output.trim().split("\n");
+    return lines
+      .map((line) => {
+        const parts = line.split(",").map((part) => part.trim());
+        if (parts.length >= 6) {
+          return {
+            index: parseInt(parts[0], 10),
+            name: parts[1],
+            utilization: parseInt(parts[2], 10),
+            temperature: parseInt(parts[3], 10),
+            memory_total: parseInt(parts[4], 10),
+            memory_used: parseInt(parts[5], 10),
+          };
+        }
+        return null;
+      })
+      .filter(Boolean);
+  } catch (err) {
+    return [];
+  }
 }
 
 // Check active state of systemd service
 function getVllmServiceStatus() {
-	try {
-		const stdout = execSync('systemctl is-active vllm.service').toString().trim();
-		return stdout; // active, inactive, failed, activating, etc.
-	} catch (err) {
-		return 'inactive';
-	}
+  try {
+    const stdout = execSync("systemctl is-active vllm.service")
+      .toString()
+      .trim();
+    return stdout; // active, inactive, failed, activating, etc.
+  } catch (err) {
+    return "inactive";
+  }
 }
 
 // Parse active vLLM command line arguments from running processes on a specific port
 function getVllmParametersForPort(port, serviceDefaultParams = {}) {
-	let commandLine = '';
-	try {
-		const stdout = execSync('ps aux | grep -i vllm.entrypoints.openai.api_server | grep -v grep').toString();
-		const lines = stdout.trim().split('\n');
-		// Find the line matching the specific port
-		const portPattern = new RegExp(`--port\\s+["']?${port}["']?(?:\\s|$)`);
-		const line = lines.find(l => portPattern.test(l));
-		if (line) {
-			commandLine = line;
-		}
-	} catch (err) {
-		// ignore
-	}
+  let commandLine = "";
+  try {
+    const stdout = execSync(
+      "ps aux | grep -i vllm.entrypoints.openai.api_server | grep -v grep",
+    ).toString();
+    const lines = stdout.trim().split("\n");
+    // Find the line matching the specific port
+    const portPattern = new RegExp(`--port\\s+["']?${port}["']?(?:\\s|$)`);
+    const line = lines.find((l) => portPattern.test(l));
+    if (line) {
+      commandLine = line;
+    }
+  } catch (err) {
+    // ignore
+  }
 
-	const params = {
-		model: serviceDefaultParams.model || 'Unknown',
-		tensor_parallel_size: serviceDefaultParams.tensor_parallel_size || 'Unknown',
-		max_model_len: serviceDefaultParams.max_model_len || 'Unknown',
-		kv_cache_dtype: serviceDefaultParams.kv_cache_dtype || 'Unknown',
-		gpu_memory_utilization: serviceDefaultParams.gpu_memory_utilization || 'Unknown',
-		enforce_eager: serviceDefaultParams.enforce_eager ? 'Enabled' : 'Disabled',
-		port: String(port),
-		host: serviceDefaultParams.host || '0.0.0.0',
-		enable_prefix_caching: serviceDefaultParams.enable_prefix_caching ? 'Enabled' : 'Disabled'
-	};
+  const params = {
+    model: serviceDefaultParams.model || "Unknown",
+    tensor_parallel_size:
+      serviceDefaultParams.tensor_parallel_size || "Unknown",
+    max_model_len: serviceDefaultParams.max_model_len || "Unknown",
+    kv_cache_dtype: serviceDefaultParams.kv_cache_dtype || "Unknown",
+    gpu_memory_utilization:
+      serviceDefaultParams.gpu_memory_utilization || "Unknown",
+    enforce_eager: serviceDefaultParams.enforce_eager ? "Enabled" : "Disabled",
+    port: String(port),
+    host: serviceDefaultParams.host || "0.0.0.0",
+    enable_prefix_caching: serviceDefaultParams.enable_prefix_caching
+      ? "Enabled"
+      : "Disabled",
+  };
 
-	if (commandLine) {
-		const modelMatch = commandLine.match(/--model\s+["']?([^\s"'\\]+)["']?/);
-		const tpMatch = commandLine.match(/--tensor-parallel-size\s+(\d+)/);
-		const maxLenMatch = commandLine.match(/--max-model-len\s+(\d+)/);
-		const kvMatch = commandLine.match(/--kv-cache-dtype\s+([^\s"'\\]+)/);
-		const gpuMemMatch = commandLine.match(/--gpu-memory-utilization\s+([\d\.]+)/);
-		const hostMatch = commandLine.match(/--host\s+([^\s"'\\]+)/);
+  if (commandLine) {
+    const modelMatch = commandLine.match(/--model\s+["']?([^\s"'\\]+)["']?/);
+    const tpMatch = commandLine.match(/--tensor-parallel-size\s+(\d+)/);
+    const maxLenMatch = commandLine.match(/--max-model-len\s+(\d+)/);
+    const kvMatch = commandLine.match(/--kv-cache-dtype\s+([^\s"'\\]+)/);
+    const gpuMemMatch = commandLine.match(
+      /--gpu-memory-utilization\s+([\d\.]+)/,
+    );
+    const hostMatch = commandLine.match(/--host\s+([^\s"'\\]+)/);
 
-		if (modelMatch) params.model = modelMatch[1];
-		if (tpMatch) params.tensor_parallel_size = tpMatch[1];
-		if (maxLenMatch) params.max_model_len = maxLenMatch[1];
-		if (kvMatch) params.kv_cache_dtype = kvMatch[1];
-		if (gpuMemMatch) params.gpu_memory_utilization = gpuMemMatch[1];
-		if (hostMatch) params.host = hostMatch[1];
+    if (modelMatch) params.model = modelMatch[1];
+    if (tpMatch) params.tensor_parallel_size = tpMatch[1];
+    if (maxLenMatch) params.max_model_len = maxLenMatch[1];
+    if (kvMatch) params.kv_cache_dtype = kvMatch[1];
+    if (gpuMemMatch) params.gpu_memory_utilization = gpuMemMatch[1];
+    if (hostMatch) params.host = hostMatch[1];
 
-		params.enforce_eager = commandLine.includes('--enforce-eager') ? 'Enabled' : 'Disabled';
-		params.enable_prefix_caching = commandLine.includes('--enable-prefix-caching') ? 'Enabled' : 'Disabled';
-	}
+    params.enforce_eager = commandLine.includes("--enforce-eager")
+      ? "Enabled"
+      : "Disabled";
+    params.enable_prefix_caching = commandLine.includes(
+      "--enable-prefix-caching",
+    )
+      ? "Enabled"
+      : "Disabled";
+  }
 
-	return params;
+  return params;
 }
 
 // Scrape and parse Prometheus metrics for a specific port
 async function getVllmMetrics(port) {
-	const defaultMetrics = {
-		status: 'offline',
-		gpu_cache_usage_percentage: 0,
-		cpu_cache_usage_percentage: 0,
-		max_context_tokens_gpu: 32768,
-		current_context_tokens_total: 0,
-		prompt_tokens_total: 0,
-		generation_tokens_total: 0
-	};
+  const defaultMetrics = {
+    status: "offline",
+    gpu_cache_usage_percentage: 0,
+    cpu_cache_usage_percentage: 0,
+    max_context_tokens_gpu: 32768,
+    current_context_tokens_total: 0,
+    prompt_tokens_total: 0,
+    generation_tokens_total: 0,
+  };
 
-	try {
-		const controller = new AbortController();
-		const timeoutId = setTimeout(() => controller.abort(), 1200); // 1.2s timeout
-		const response = await fetch(`http://127.0.0.1:${port}/metrics`, {
-			signal: controller.signal
-		});
-		clearTimeout(timeoutId);
+  try {
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 1200); // 1.2s timeout
+    const response = await fetch(`http://127.0.0.1:${port}/metrics`, {
+      signal: controller.signal,
+    });
+    clearTimeout(timeoutId);
 
-		if (!response.ok) {
-			return defaultMetrics;
-		}
-		const metricsText = await response.text();
+    if (!response.ok) {
+      return defaultMetrics;
+    }
+    const metricsText = await response.text();
 
-		const lineRegex = /^vllm:cache_config_info(\{[^\}]*\})?\s+([\d\.]+)/m;
-		const match = metricsText.match(lineRegex);
-		let configLabels = {};
-		if (match && match[1]) {
-			const labelsText = match[1];
-			const labelRegex = /([a-zA-Z0-9_-]+)="([^"]*)"/g;
-			let labelMatch;
-			while ((labelMatch = labelRegex.exec(labelsText)) !== null) {
-				configLabels[labelMatch[1]] = labelMatch[2];
-			}
-		}
+    const lineRegex = /^vllm:cache_config_info(\{[^\}]*\})?\s+([\d\.]+)/m;
+    const match = metricsText.match(lineRegex);
+    let configLabels = {};
+    if (match && match[1]) {
+      const labelsText = match[1];
+      const labelRegex = /([a-zA-Z0-9_-]+)="([^"]*)"/g;
+      let labelMatch;
+      while ((labelMatch = labelRegex.exec(labelsText)) !== null) {
+        configLabels[labelMatch[1]] = labelMatch[2];
+      }
+    }
 
-		function parseMetricValue(metricName) {
-			const regex = new RegExp(`^${metricName}(?:\\{[^\\}]*\\})?\\s+([\\d\\.e\\+-]+)`, 'm');
-			const metricMatch = metricsText.match(regex);
-			if (metricMatch) {
-				return parseFloat(metricMatch[1]);
-			}
-			return 0;
-		}
+    function parseMetricValue(metricName) {
+      const regex = new RegExp(
+        `^${metricName}(?:\\{[^\\}]*\\})?\\s+([\\d\\.e\\+-]+)`,
+        "m",
+      );
+      const metricMatch = metricsText.match(regex);
+      if (metricMatch) {
+        return parseFloat(metricMatch[1]);
+      }
+      return 0;
+    }
 
-		const kv_cache_size_tokens = parseInt(configLabels.kv_cache_size_tokens || '90112', 10);
+    const kv_cache_size_tokens = parseInt(
+      configLabels.kv_cache_size_tokens || "90112",
+      10,
+    );
 
-		const gpu_cache_usage_perc = parseMetricValue('vllm:kv_cache_usage_perc') * 100;
-		const cpu_cache_usage_perc = parseMetricValue('vllm:cpu_cache_usage_perc') * 100;
+    const gpu_cache_usage_perc =
+      parseMetricValue("vllm:kv_cache_usage_perc") * 100;
+    const cpu_cache_usage_perc =
+      parseMetricValue("vllm:cpu_cache_usage_perc") * 100;
 
-		const current_context_tokens_total = Math.round(kv_cache_size_tokens * (gpu_cache_usage_perc / 100));
+    const current_context_tokens_total = Math.round(
+      kv_cache_size_tokens * (gpu_cache_usage_perc / 100),
+    );
 
-		const prompt_tokens_total = parseMetricValue('vllm:prompt_tokens_total');
-		const generation_tokens_total = parseMetricValue('vllm:generation_tokens_total');
+    const prompt_tokens_total = parseMetricValue("vllm:prompt_tokens_total");
+    const generation_tokens_total = parseMetricValue(
+      "vllm:generation_tokens_total",
+    );
 
-		return {
-			status: 'online',
-			gpu_cache_usage_percentage: Math.round(gpu_cache_usage_perc),
-			cpu_cache_usage_percentage: Math.round(cpu_cache_usage_perc),
-			max_context_tokens_gpu: kv_cache_size_tokens,
-			current_context_tokens_total: current_context_tokens_total,
-			prompt_tokens_total: Math.round(prompt_tokens_total),
-			generation_tokens_total: Math.round(generation_tokens_total)
-		};
-	} catch (err) {
-		return defaultMetrics;
-	}
+    return {
+      status: "online",
+      gpu_cache_usage_percentage: Math.round(gpu_cache_usage_perc),
+      cpu_cache_usage_percentage: Math.round(cpu_cache_usage_perc),
+      max_context_tokens_gpu: kv_cache_size_tokens,
+      current_context_tokens_total: current_context_tokens_total,
+      prompt_tokens_total: Math.round(prompt_tokens_total),
+      generation_tokens_total: Math.round(generation_tokens_total),
+    };
+  } catch (err) {
+    return defaultMetrics;
+  }
 }
 
 // Retrieve loaded model name from /v1/models endpoint
 function getLoadedModelName(port) {
-	return new Promise(resolve => {
-		const req = http.get(
-			{
-				host: '127.0.0.1',
-				port: port,
-				path: '/v1/models',
-				headers: {
-					Authorization: 'Bearer sk-qwen-dual-gpu-secure-2026'
-				},
-				timeout: 1500
-			},
-			res => {
-				let data = '';
-				res.on('data', chunk => {
-					data += chunk;
-				});
-				res.on('end', () => {
-					try {
-						const parsed = JSON.parse(data);
-						if (parsed && parsed.data && parsed.data.length > 0) {
-							resolve(parsed.data[0].id);
-							return;
-						}
-					} catch (e) {
-						// ignore
-					}
-					resolve('Qwen/Qwen3-14B-Instruct-AWQ');
-				});
-			}
-		);
-		req.on('error', () => resolve('Qwen/Qwen3-14B-Instruct-AWQ'));
-		req.on('timeout', () => {
-			req.destroy();
-			resolve('Qwen/Qwen3-14B-Instruct-AWQ');
-		});
-	});
+  return new Promise((resolve) => {
+    const req = http.get(
+      {
+        host: "127.0.0.1",
+        port: port,
+        path: "/v1/models",
+        headers: {
+          Authorization: "Bearer sk-qwen-dual-gpu-secure-2026",
+        },
+        timeout: 1500,
+      },
+      (res) => {
+        let data = "";
+        res.on("data", (chunk) => {
+          data += chunk;
+        });
+        res.on("end", () => {
+          try {
+            const parsed = JSON.parse(data);
+            if (parsed && parsed.data && parsed.data.length > 0) {
+              resolve(parsed.data[0].id);
+              return;
+            }
+          } catch (e) {
+            // ignore
+          }
+          resolve("Qwen/Qwen3-14B-Instruct-AWQ");
+        });
+      },
+    );
+    req.on("error", () => resolve("Qwen/Qwen3-14B-Instruct-AWQ"));
+    req.on("timeout", () => {
+      req.destroy();
+      resolve("Qwen/Qwen3-14B-Instruct-AWQ");
+    });
+  });
 }
 
 // Get service type (text or image) by port from configurations
 function getServiceTypeByPort(port) {
-	try {
-		const configsPath = path.join('/home/nicolas/vllm-server', 'configs.json');
-		const activePath = path.join('/home/nicolas/vllm-server', 'active_config.json');
+  try {
+    const configsPath = path.join("/home/nicolas/vllm-server", "configs.json");
+    const activePath = path.join(
+      "/home/nicolas/vllm-server",
+      "active_config.json",
+    );
 
-		let configs = [];
-		if (fs.existsSync(configsPath)) {
-			configs = JSON.parse(fs.readFileSync(configsPath, 'utf8'));
-		}
+    let configs = [];
+    if (fs.existsSync(configsPath)) {
+      configs = JSON.parse(fs.readFileSync(configsPath, "utf8"));
+    }
 
-		let selectedConfigName = '';
-		if (fs.existsSync(activePath)) {
-			const activeData = JSON.parse(fs.readFileSync(activePath, 'utf8'));
-			if (activeData && activeData.name) {
-				selectedConfigName = activeData.name;
-			}
-		}
+    let selectedConfigName = "";
+    if (fs.existsSync(activePath)) {
+      const activeData = JSON.parse(fs.readFileSync(activePath, "utf8"));
+      if (activeData && activeData.name) {
+        selectedConfigName = activeData.name;
+      }
+    }
 
-		const selectedConfigObj = configs.find(c => c.name === selectedConfigName) || configs[0];
+    const selectedConfigObj =
+      configs.find((c) => c.name === selectedConfigName) || configs[0];
 
-		if (selectedConfigObj && selectedConfigObj.services) {
-			const activeService = selectedConfigObj.services.find(s => s.vllm_arguments && s.vllm_arguments.port === port);
-			if (activeService && activeService.type) {
-				return activeService.type;
-			}
-		}
+    if (selectedConfigObj && selectedConfigObj.services) {
+      const activeService = selectedConfigObj.services.find(
+        (s) => s.vllm_arguments && s.vllm_arguments.port === port,
+      );
+      if (activeService && activeService.type) {
+        return activeService.type;
+      }
+    }
 
-		// Fallback: search all configs if active config doesn't have it
-		for (const config of configs) {
-			if (config.services) {
-				const found = config.services.find(s => s.vllm_arguments && s.vllm_arguments.port === port);
-				if (found && found.type) {
-					return found.type;
-				}
-			}
-		}
-	} catch (err) {
-		// Ignore error, fallback to 'text'
-	}
-	return 'text';
+    // Fallback: search all configs if active config doesn't have it
+    for (const config of configs) {
+      if (config.services) {
+        const found = config.services.find(
+          (s) => s.vllm_arguments && s.vllm_arguments.port === port,
+        );
+        if (found && found.type) {
+          return found.type;
+        }
+      }
+    }
+  } catch (err) {
+    // Ignore error, fallback to 'text'
+  }
+  return "text";
 }
 
 // Benchmark speed test helper
 function runSpeedTest(port) {
-	return new Promise(async (resolve, reject) => {
-		try {
-			const model = await getLoadedModelName(port);
-			const serviceType = getServiceTypeByPort(port);
+  return new Promise(async (resolve, reject) => {
+    try {
+      const model = await getLoadedModelName(port);
+      const serviceType = getServiceTypeByPort(port);
 
-			// If this is an image generation service
-			if (serviceType === 'image') {
-				try {
-					const imgStartTime = Date.now();
-					const response = await fetch(`http://127.0.0.1:${port}/v1/images/generations`, {
-						method: 'POST',
-						headers: {
-							'Content-Type': 'application/json',
-							Authorization: 'Bearer sk-qwen-dual-gpu-secure-2026'
-						},
-						body: JSON.stringify({
-							prompt: 'A border collie running in a plain with sheep.',
-							num_inference_steps: 4,
-							size: '1024x1024'
-						})
-					});
+      // If this is an image generation service
+      if (serviceType === "image") {
+        try {
+          const imgStartTime = Date.now();
+          const response = await fetch(
+            `http://127.0.0.1:${port}/v1/images/generations`,
+            {
+              method: "POST",
+              headers: {
+                "Content-Type": "application/json",
+                Authorization: "Bearer sk-qwen-dual-gpu-secure-2026",
+              },
+              body: JSON.stringify({
+                prompt: "A border collie running in a plain with sheep.",
+                num_inference_steps: 4,
+                size: "1024x1024",
+              }),
+            },
+          );
 
-					if (!response.ok) {
-						reject(new Error('Image Generation HTTP status ' + response.status));
-						return;
-					}
+          if (!response.ok) {
+            reject(
+              new Error("Image Generation HTTP status " + response.status),
+            );
+            return;
+          }
 
-					await response.json();
-					const durationMs = Date.now() - imgStartTime;
-					const stepsPerSec = 4 / (durationMs / 1000);
+          await response.json();
+          const durationMs = Date.now() - imgStartTime;
+          const stepsPerSec = 4 / (durationMs / 1000);
 
-					resolve({
-						ttft_ms: durationMs,
-						tokens_per_second: parseFloat(stepsPerSec.toFixed(2)),
-						tokens_generated: 4,
-						generation_time_s: parseFloat((durationMs / 1000).toFixed(2))
-					});
-					return;
-				} catch (imgErr) {
-					reject(imgErr);
-					return;
-				}
-			}
+          resolve({
+            ttft_ms: durationMs,
+            tokens_per_second: parseFloat(stepsPerSec.toFixed(2)),
+            tokens_generated: 4,
+            generation_time_s: parseFloat((durationMs / 1000).toFixed(2)),
+          });
+          return;
+        } catch (imgErr) {
+          reject(imgErr);
+          return;
+        }
+      }
 
-			const startTime = Date.now();
-			let firstTokenTime = null;
-			let tokenCount = 0;
+      const startTime = Date.now();
+      let firstTokenTime = null;
+      let tokenCount = 0;
 
-			const payload = JSON.stringify({
-				model: model,
-				messages: [
-					{
-						role: 'user',
-						content: 'Write a short 3 sentence poem about GPU acceleration.'
-					}
-				],
-				max_tokens: 32,
-				stream: true
-			});
+      const payload = JSON.stringify({
+        model: model,
+        messages: [
+          {
+            role: "user",
+            content: "Write a short 3 sentence poem about GPU acceleration.",
+          },
+        ],
+        max_tokens: 32,
+        stream: true,
+      });
 
-			const options = {
-				hostname: '127.0.0.1',
-				port: port,
-				path: '/v1/chat/completions',
-				method: 'POST',
-				headers: {
-					'Content-Type': 'application/json',
-					Authorization: 'Bearer sk-qwen-dual-gpu-secure-2026',
-					'Content-Length': Buffer.byteLength(payload)
-				},
-				timeout: 5000
-			};
+      const options = {
+        hostname: "127.0.0.1",
+        port: port,
+        path: "/v1/chat/completions",
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: "Bearer sk-qwen-dual-gpu-secure-2026",
+          "Content-Length": Buffer.byteLength(payload),
+        },
+        timeout: 5000,
+      };
 
-			const req = http.request(options, res => {
-				if (res.statusCode !== 200) {
-					reject(new Error('HTTP status ' + res.statusCode));
-					return;
-				}
+      const req = http.request(options, (res) => {
+        if (res.statusCode !== 200) {
+          reject(new Error("HTTP status " + res.statusCode));
+          return;
+        }
 
-				let buffer = '';
-				res.on('data', chunk => {
-					if (!firstTokenTime) {
-						firstTokenTime = Date.now();
-					}
-					buffer += chunk.toString();
-					const lines = buffer.split('\n');
-					buffer = lines.pop(); // Keep last incomplete line in buffer
+        let buffer = "";
+        res.on("data", (chunk) => {
+          if (!firstTokenTime) {
+            firstTokenTime = Date.now();
+          }
+          buffer += chunk.toString();
+          const lines = buffer.split("\n");
+          buffer = lines.pop(); // Keep last incomplete line in buffer
 
-					for (const line of lines) {
-						const trimmed = line.trim();
-						if (trimmed.startsWith('data: ') && !trimmed.includes('[DONE]')) {
-							try {
-								const jsonStr = trimmed.substring(6).trim();
-								const parsed = JSON.parse(jsonStr);
-								if (parsed.choices && parsed.choices[0] && parsed.choices[0].delta && parsed.choices[0].delta.content) {
-									tokenCount++;
-								}
-							} catch (e) {
-								// ignore
-							}
-						}
-					}
-				});
+          for (const line of lines) {
+            const trimmed = line.trim();
+            if (trimmed.startsWith("data: ") && !trimmed.includes("[DONE]")) {
+              try {
+                const jsonStr = trimmed.substring(6).trim();
+                const parsed = JSON.parse(jsonStr);
+                if (
+                  parsed.choices &&
+                  parsed.choices[0] &&
+                  parsed.choices[0].delta &&
+                  parsed.choices[0].delta.content
+                ) {
+                  tokenCount++;
+                }
+              } catch (e) {
+                // ignore
+              }
+            }
+          }
+        });
 
-				res.on('end', () => {
-					// Process any remaining buffer
-					if (buffer) {
-						const trimmed = buffer.trim();
-						if (trimmed.startsWith('data: ') && !trimmed.includes('[DONE]')) {
-							try {
-								const jsonStr = trimmed.substring(6).trim();
-								const parsed = JSON.parse(jsonStr);
-								if (parsed.choices && parsed.choices[0] && parsed.choices[0].delta && parsed.choices[0].delta.content) {
-									tokenCount++;
-								}
-							} catch (e) {
-								// ignore
-							}
-						}
-					}
+        res.on("end", () => {
+          // Process any remaining buffer
+          if (buffer) {
+            const trimmed = buffer.trim();
+            if (trimmed.startsWith("data: ") && !trimmed.includes("[DONE]")) {
+              try {
+                const jsonStr = trimmed.substring(6).trim();
+                const parsed = JSON.parse(jsonStr);
+                if (
+                  parsed.choices &&
+                  parsed.choices[0] &&
+                  parsed.choices[0].delta &&
+                  parsed.choices[0].delta.content
+                ) {
+                  tokenCount++;
+                }
+              } catch (e) {
+                // ignore
+              }
+            }
+          }
 
-					const endTime = Date.now();
-					const ttft = firstTokenTime ? firstTokenTime - startTime : endTime - startTime;
-					const totalGenTime = firstTokenTime ? endTime - firstTokenTime : 0;
-					const tokPerSec = totalGenTime > 0 && tokenCount > 0 ? tokenCount / (totalGenTime / 1000) : 0;
+          const endTime = Date.now();
+          const ttft = firstTokenTime
+            ? firstTokenTime - startTime
+            : endTime - startTime;
+          const totalGenTime = firstTokenTime ? endTime - firstTokenTime : 0;
+          const tokPerSec =
+            totalGenTime > 0 && tokenCount > 0
+              ? tokenCount / (totalGenTime / 1000)
+              : 0;
 
-					resolve({
-						ttft_ms: ttft,
-						tokens_per_second: tokPerSec,
-						tokens_generated: tokenCount
-					});
-				});
-			});
+          resolve({
+            ttft_ms: ttft,
+            tokens_per_second: tokPerSec,
+            tokens_generated: tokenCount,
+          });
+        });
+      });
 
-			req.on('error', err => reject(err));
-			req.on('timeout', () => {
-				req.destroy();
-				reject(new Error('Timeout waiting for response from vLLM on port ' + port));
-			});
+      req.on("error", (err) => reject(err));
+      req.on("timeout", () => {
+        req.destroy();
+        reject(
+          new Error("Timeout waiting for response from vLLM on port " + port),
+        );
+      });
 
-			req.write(payload);
-			req.end();
-		} catch (err) {
-			reject(err);
-		}
-	});
+      req.write(payload);
+      req.end();
+    } catch (err) {
+      reject(err);
+    }
+  });
 }
 
 // JSON API Endpoint: Stats retrieval for system and config services
-app.get('/stats', async (req, res) => {
-	try {
-		const cpuUsage = await getCpuUsage(150);
-		const cpuTemp = getCpuTemperature();
-		const systemGpus = getGpuStats();
-		const ssd = getSsdUsage();
-		const serviceStatus = getVllmServiceStatus();
+app.get("/stats", async (req, res) => {
+  try {
+    const cpuUsage = await getCpuUsage(150);
+    const cpuTemp = getCpuTemperature();
+    const systemGpus = getGpuStats();
+    const ssd = getSsdUsage();
+    const serviceStatus = getVllmServiceStatus();
 
-		let selectedConfigName = 'Single 27B Coder';
-		const configsPath = path.join('/home/nicolas/vllm-server', 'configs.json');
-		const activePath = path.join('/home/nicolas/vllm-server', 'active_config.json');
+    let selectedConfigName = "Single 27B Coder";
+    const configsPath = path.join("/home/nicolas/vllm-server", "configs.json");
+    const activePath = path.join(
+      "/home/nicolas/vllm-server",
+      "active_config.json",
+    );
 
-		let configs = [];
-		if (fs.existsSync(configsPath)) {
-			try {
-				configs = JSON.parse(fs.readFileSync(configsPath, 'utf8'));
-			} catch (e) {
-				// ignore
-			}
-		}
+    let configs = [];
+    if (fs.existsSync(configsPath)) {
+      try {
+        configs = JSON.parse(fs.readFileSync(configsPath, "utf8"));
+      } catch (e) {
+        // ignore
+      }
+    }
 
-		if (fs.existsSync(activePath)) {
-			try {
-				const activeData = JSON.parse(fs.readFileSync(activePath, 'utf8'));
-				if (activeData && activeData.name) {
-					selectedConfigName = activeData.name;
-				}
-			} catch (e) {
-				// ignore
-			}
-		}
+    if (fs.existsSync(activePath)) {
+      try {
+        const activeData = JSON.parse(fs.readFileSync(activePath, "utf8"));
+        if (activeData && activeData.name) {
+          selectedConfigName = activeData.name;
+        }
+      } catch (e) {
+        // ignore
+      }
+    }
 
-		const selectedConfigObj = configs.find(c => c.name === selectedConfigName) || configs[0];
+    const selectedConfigObj =
+      configs.find((c) => c.name === selectedConfigName) || configs[0];
 
-		const services = [];
-		if (selectedConfigObj && selectedConfigObj.services) {
-			for (const service of selectedConfigObj.services) {
-				const port = service.vllm_arguments.port || 8001;
-				const cudaVisible = service.environment_variables.CUDA_VISIBLE_DEVICES || '0,1';
+    const services = [];
+    if (selectedConfigObj && selectedConfigObj.services) {
+      for (const service of selectedConfigObj.services) {
+        const port = service.vllm_arguments.port || 8001;
+        const cudaVisible =
+          service.environment_variables.CUDA_VISIBLE_DEVICES || "0,1";
 
-				// Fetch process parameters and prometheus stats
-				const parameters = getVllmParametersForPort(port, service.vllm_arguments);
-				const metrics = await getVllmMetrics(port);
+        // Fetch process parameters and prometheus stats
+        const parameters = getVllmParametersForPort(
+          port,
+          service.vllm_arguments,
+        );
+        const metrics = await getVllmMetrics(port);
 
-				services.push({
-					name: service.vllm_arguments.model || 'vLLM Model',
-					port: port,
-					description: selectedConfigObj.description,
-					cuda_visible_devices: cudaVisible,
-					vllm_arguments: service.vllm_arguments,
-					environment_variables: service.environment_variables,
-					metrics: metrics,
-					parameters: parameters
-				});
-			}
-		}
+        services.push({
+          name: service.vllm_arguments.model || "vLLM Model",
+          port: port,
+          type: service.type || "text",
+          description: selectedConfigObj.description,
+          cuda_visible_devices: cudaVisible,
+          vllm_arguments: service.vllm_arguments,
+          environment_variables: service.environment_variables,
+          metrics: metrics,
+          parameters: parameters,
+        });
+      }
+    }
 
-		res.json({
-			service_status: serviceStatus,
-			selected_config: selectedConfigName,
-			configs: configs.map(c => ({
-				name: c.name,
-				description: c.description
-			})),
-			cpu: {
-				usage_percentage: cpuUsage,
-				temperature_celsius: cpuTemp
-			},
-			gpus: systemGpus,
-			ssd: ssd,
-			services: services
-		});
-	} catch (err) {
-		res.status(500).json({ error: 'Failed to retrieve stats', message: err.message });
-	}
+    res.json({
+      service_status: serviceStatus,
+      selected_config: selectedConfigName,
+      configs: configs.map((c) => ({
+        name: c.name,
+        description: c.description,
+      })),
+      cpu: {
+        usage_percentage: cpuUsage,
+        temperature_celsius: cpuTemp,
+      },
+      gpus: systemGpus,
+      ssd: ssd,
+      services: services,
+    });
+  } catch (err) {
+    res
+      .status(500)
+      .json({ error: "Failed to retrieve stats", message: err.message });
+  }
 });
 
 // Controls API Endpoints
-app.post('/api/vllm/start', (req, res) => {
-	try {
-		execSync('sudo systemctl start vllm.service');
-		res.json({ success: true, message: 'vLLM start signal sent successfully' });
-	} catch (err) {
-		res.status(500).json({ success: false, error: err.message });
-	}
+app.post("/api/vllm/start", (req, res) => {
+  try {
+    execSync("sudo systemctl start vllm.service");
+    res.json({ success: true, message: "vLLM start signal sent successfully" });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
 });
 
-app.post('/api/vllm/stop', (req, res) => {
-	try {
-		execSync('sudo systemctl stop vllm.service');
-		res.json({ success: true, message: 'vLLM stop signal sent successfully' });
-	} catch (err) {
-		res.status(500).json({ success: false, error: err.message });
-	}
+app.post("/api/vllm/stop", (req, res) => {
+  try {
+    execSync("sudo systemctl stop vllm.service");
+    res.json({ success: true, message: "vLLM stop signal sent successfully" });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
 });
 
-app.post('/api/vllm/restart', (req, res) => {
-	try {
-		execSync('sudo systemctl restart vllm.service');
-		res.json({
-			success: true,
-			message: 'vLLM restart signal sent successfully'
-		});
-	} catch (err) {
-		res.status(500).json({ success: false, error: err.message });
-	}
+app.post("/api/vllm/restart", (req, res) => {
+  try {
+    execSync("sudo systemctl restart vllm.service");
+    res.json({
+      success: true,
+      message: "vLLM restart signal sent successfully",
+    });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
 });
 
 // Retrieve systemd journalctl daemon logs
-app.get('/api/vllm/logs', (req, res) => {
-	try {
-		const linesVal = parseInt(req.query.lines, 10);
-		const lines = !isNaN(linesVal) && linesVal > 0 && linesVal <= 1000 ? linesVal : 100;
+app.get("/api/vllm/logs", (req, res) => {
+  try {
+    const linesVal = parseInt(req.query.lines, 10);
+    const lines =
+      !isNaN(linesVal) && linesVal > 0 && linesVal <= 1000 ? linesVal : 100;
 
-		exec(`journalctl -u vllm.service -n ${lines} --no-pager`, (err, stdout, stderr) => {
-			if (err) {
-				return res.status(500).json({ success: false, error: err.message, stderr });
-			}
-			res.json({ success: true, logs: stdout });
-		});
-	} catch (err) {
-		res.status(500).json({ success: false, error: err.message });
-	}
+    exec(
+      `journalctl -u vllm.service -n ${lines} --no-pager`,
+      (err, stdout, stderr) => {
+        if (err) {
+          return res
+            .status(500)
+            .json({ success: false, error: err.message, stderr });
+        }
+        res.json({ success: true, logs: stdout });
+      },
+    );
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
 });
 
 // Run speed test sequentially across running services or specifically for a single port
-app.post('/api/vllm/test-speed', async (req, res) => {
-	try {
-		const reqPort = req.body.port;
-		if (reqPort) {
-			const port = parseInt(reqPort, 10);
-			const stats = await runSpeedTest(port);
-			return res.json({
-				success: true,
-				results: [
-					{
-						port: port,
-						model: await getLoadedModelName(port),
-						type: getServiceTypeByPort(port),
-						stats: stats
-					}
-				]
-			});
-		}
+app.post("/api/vllm/test-speed", async (req, res) => {
+  try {
+    const reqPort = req.body.port;
+    if (reqPort) {
+      const port = parseInt(reqPort, 10);
+      const stats = await runSpeedTest(port);
+      return res.json({
+        success: true,
+        results: [
+          {
+            port: port,
+            model: await getLoadedModelName(port),
+            type: getServiceTypeByPort(port),
+            stats: stats,
+          },
+        ],
+      });
+    }
 
-		// Default: sequential speed benchmark across all running services in active config
-		const configsPath = path.join('/home/nicolas/vllm-server', 'configs.json');
-		const activePath = path.join('/home/nicolas/vllm-server', 'active_config.json');
+    // Default: sequential speed benchmark across all running services in active config
+    const configsPath = path.join("/home/nicolas/vllm-server", "configs.json");
+    const activePath = path.join(
+      "/home/nicolas/vllm-server",
+      "active_config.json",
+    );
 
-		let configs = [];
-		if (fs.existsSync(configsPath)) {
-			configs = JSON.parse(fs.readFileSync(configsPath, 'utf8'));
-		}
+    let configs = [];
+    if (fs.existsSync(configsPath)) {
+      configs = JSON.parse(fs.readFileSync(configsPath, "utf8"));
+    }
 
-		let selectedName = 'Single 27B Coder';
-		if (fs.existsSync(activePath)) {
-			try {
-				const activeData = JSON.parse(fs.readFileSync(activePath, 'utf8'));
-				if (activeData && activeData.name) {
-					selectedName = activeData.name;
-				}
-			} catch (e) {
-				// ignore
-			}
-		}
+    let selectedName = "Single 27B Coder";
+    if (fs.existsSync(activePath)) {
+      try {
+        const activeData = JSON.parse(fs.readFileSync(activePath, "utf8"));
+        if (activeData && activeData.name) {
+          selectedName = activeData.name;
+        }
+      } catch (e) {
+        // ignore
+      }
+    }
 
-		const config = configs.find(c => c.name === selectedName) || configs[0];
-		const results = [];
+    const config = configs.find((c) => c.name === selectedName) || configs[0];
+    const results = [];
 
-		if (config && config.services) {
-			for (const service of config.services) {
-				const port = service.vllm_arguments.port || 8000;
-				try {
-					const stats = await runSpeedTest(port);
-					results.push({
-						port: port,
-						model: service.vllm_arguments.model,
-						type: service.type || 'text',
-						stats: stats
-					});
-				} catch (err) {
-					results.push({
-						port: port,
-						model: service.vllm_arguments.model,
-						type: service.type || 'text',
-						error: err.message
-					});
-				}
-			}
-		}
+    if (config && config.services) {
+      for (const service of config.services) {
+        const port = service.vllm_arguments.port || 8000;
+        try {
+          const stats = await runSpeedTest(port);
+          results.push({
+            port: port,
+            model: service.vllm_arguments.model,
+            type: service.type || "text",
+            stats: stats,
+          });
+        } catch (err) {
+          results.push({
+            port: port,
+            model: service.vllm_arguments.model,
+            type: service.type || "text",
+            error: err.message,
+          });
+        }
+      }
+    }
 
-		res.json({ success: true, results });
-	} catch (err) {
-		res.status(500).json({ success: false, error: err.message });
-	}
+    res.json({ success: true, results });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
 });
 
 // Configs API Endpoints
-app.get('/api/configs', (req, res) => {
-	try {
-		const configsPath = path.join('/home/nicolas/vllm-server', 'configs.json');
-		const activePath = path.join('/home/nicolas/vllm-server', 'active_config.json');
+app.get("/api/configs", (req, res) => {
+  try {
+    const configsPath = path.join("/home/nicolas/vllm-server", "configs.json");
+    const activePath = path.join(
+      "/home/nicolas/vllm-server",
+      "active_config.json",
+    );
 
-		if (!fs.existsSync(configsPath)) {
-			return res.status(404).json({ success: false, error: 'configs.json not found' });
-		}
+    if (!fs.existsSync(configsPath)) {
+      return res
+        .status(404)
+        .json({ success: false, error: "configs.json not found" });
+    }
 
-		const configs = JSON.parse(fs.readFileSync(configsPath, 'utf8'));
-		let selected = configs[0]?.name || '';
+    const configs = JSON.parse(fs.readFileSync(configsPath, "utf8"));
+    let selected = configs[0]?.name || "";
 
-		if (fs.existsSync(activePath)) {
-			try {
-				const activeData = JSON.parse(fs.readFileSync(activePath, 'utf8'));
-				if (activeData && activeData.name) {
-					selected = activeData.name;
-				}
-			} catch (e) {
-				// ignore
-			}
-		}
+    if (fs.existsSync(activePath)) {
+      try {
+        const activeData = JSON.parse(fs.readFileSync(activePath, "utf8"));
+        if (activeData && activeData.name) {
+          selected = activeData.name;
+        }
+      } catch (e) {
+        // ignore
+      }
+    }
 
-		res.json({
-			success: true,
-			configs: configs.map(c => ({
-				name: c.name,
-				description: c.description
-			})),
-			selected
-		});
-	} catch (err) {
-		res.status(500).json({ success: false, error: err.message });
-	}
+    res.json({
+      success: true,
+      configs: configs.map((c) => ({
+        name: c.name,
+        description: c.description,
+      })),
+      selected,
+    });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
 });
 
-app.post('/api/configs/select', (req, res) => {
-	try {
-		const { name } = req.body;
-		if (!name) {
-			return res.status(400).json({ success: false, error: 'Missing configuration name' });
-		}
+app.post("/api/configs/select", (req, res) => {
+  try {
+    const { name } = req.body;
+    if (!name) {
+      return res
+        .status(400)
+        .json({ success: false, error: "Missing configuration name" });
+    }
 
-		const configsPath = path.join('/home/nicolas/vllm-server', 'configs.json');
-		const configs = JSON.parse(fs.readFileSync(configsPath, 'utf8'));
-		const exists = configs.some(c => c.name === name);
+    const configsPath = path.join("/home/nicolas/vllm-server", "configs.json");
+    const configs = JSON.parse(fs.readFileSync(configsPath, "utf8"));
+    const exists = configs.some((c) => c.name === name);
 
-		if (!exists) {
-			return res.status(400).json({ success: false, error: 'Configuration name does not exist' });
-		}
+    if (!exists) {
+      return res
+        .status(400)
+        .json({ success: false, error: "Configuration name does not exist" });
+    }
 
-		const activePath = path.join('/home/nicolas/vllm-server', 'active_config.json');
-		fs.writeFileSync(activePath, JSON.stringify({ name }, null, 2));
+    const activePath = path.join(
+      "/home/nicolas/vllm-server",
+      "active_config.json",
+    );
+    fs.writeFileSync(activePath, JSON.stringify({ name }, null, 2));
 
-		res.json({ success: true, message: `Configuration changed to ${name}` });
-	} catch (err) {
-		res.status(500).json({ success: false, error: err.message });
-	}
+    res.json({ success: true, message: `Configuration changed to ${name}` });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// Image Generation Proxy Endpoint
+app.post("/api/image/generate", async (req, res) => {
+  try {
+    const {
+      port,
+      prompt,
+      negative_prompt,
+      num_inference_steps,
+      guidance_scale,
+      size,
+    } = req.body;
+    if (!port) {
+      return res
+        .status(400)
+        .json({ success: false, error: "Port is required" });
+    }
+    if (!prompt) {
+      return res
+        .status(400)
+        .json({ success: false, error: "Prompt is required" });
+    }
+
+    const response = await fetch(
+      `http://127.0.0.1:${port}/v1/images/generations`,
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: "Bearer sk-qwen-dual-gpu-secure-2026",
+        },
+        body: JSON.stringify({
+          prompt,
+          negative_prompt: negative_prompt || undefined,
+          num_inference_steps: num_inference_steps
+            ? parseInt(num_inference_steps)
+            : 30,
+          guidance_scale: guidance_scale ? parseFloat(guidance_scale) : 7.5,
+          size: size || "1024x1024",
+          response_format: "url",
+        }),
+      },
+    );
+
+    if (!response.ok) {
+      const text = await response.text();
+      return res
+        .status(response.status)
+        .json({ success: false, error: text || "Error from image generator" });
+    }
+
+    const data = await response.json();
+    res.json({ success: true, data });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
 });
 
 // Fallback: serve index.html for unknown routes
-app.get('*', (req, res) => {
-	res.sendFile(path.resolve('web_view/index.html'));
+app.get("*", (req, res) => {
+  res.sendFile(path.resolve("web_view/index.html"));
 });
 
 // App listening
-app.listen(PORT, '0.0.0.0', () => {
-	console.log(`Express dashboard server running on http://0.0.0.0:${PORT}`);
+app.listen(PORT, "0.0.0.0", () => {
+  console.log(`Express dashboard server running on http://0.0.0.0:${PORT}`);
 });
