@@ -285,6 +285,38 @@
         margin-top: 4px;
       }
 
+      .search-queries-box {
+        background-color: var(--bg);
+        border: 1px solid var(--border-color);
+        border-radius: 6px;
+        padding: 10px;
+        margin-top: 4px;
+        margin-bottom: 8px;
+        font-size: 13px;
+      }
+
+      .queries-label {
+        font-weight: 600;
+        color: var(--color-blue);
+        margin-bottom: 4px;
+        display: block;
+      }
+
+      .search-queries-list {
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+      }
+
+      .search-query-tag {
+        background-color: var(--card-bg);
+        border-left: 3px solid var(--color-magenta);
+        padding: 4px 8px;
+        border-radius: 0 4px 4px 0;
+        font-family: monospace;
+        color: var(--color-white);
+      }
+
       .reference-images-grid {
         display: grid;
         grid-template-columns: repeat(3, 1fr);
@@ -401,6 +433,14 @@
             style="display: none"
           >
             <label>Google Image Reference Injector (IP-Adapter)</label>
+            <div
+              id="search-queries-box"
+              class="search-queries-box"
+              style="display: none"
+            >
+              <span class="queries-label">Generated Search Queries:</span>
+              <div id="search-queries-list" class="search-queries-list"></div>
+            </div>
             <div id="reference-images-grid" class="reference-images-grid"></div>
           </div>
 
@@ -479,6 +519,8 @@
         "reference-images-container",
       );
       const refGrid = document.getElementById("reference-images-grid");
+      const queriesBox = document.getElementById("search-queries-box");
+      const queriesList = document.getElementById("search-queries-list");
 
       // Update guidance label
       guidanceInput.addEventListener("input", () => {
@@ -515,10 +557,14 @@
         btnDownload.classList.add("disabled");
         btnDownload.href = "#";
 
-        // Clear reference image UI
+        // Clear reference image and search queries UI
         if (refContainer && refGrid) {
           refGrid.innerHTML = "";
           refContainer.style.display = "none";
+        }
+        if (queriesBox && queriesList) {
+          queriesList.innerHTML = "";
+          queriesBox.style.display = "none";
         }
 
         try {
@@ -569,6 +615,27 @@
               // Enable download
               btnDownload.href = finalUrl;
               btnDownload.classList.remove("disabled");
+
+              // Handle search queries if returned
+              const searchQueries = data.data.search_queries;
+              if (
+                searchQueries &&
+                searchQueries.length > 0 &&
+                queriesBox &&
+                queriesList
+              ) {
+                queriesList.innerHTML = "";
+                searchQueries.forEach((q) => {
+                  const tagDiv = document.createElement("div");
+                  tagDiv.className = "search-query-tag";
+                  tagDiv.innerText = q;
+                  queriesList.appendChild(tagDiv);
+                });
+                queriesBox.style.display = "block";
+                if (refContainer) {
+                  refContainer.style.display = "flex";
+                }
+              }
 
               // Handle reference images if returned
               const refImages = data.data.reference_images;

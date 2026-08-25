@@ -40,6 +40,7 @@ class ImageGenerationResponse(BaseModel):
     created: int
     data: List[ImageResponseData]
     reference_images: Optional[List[str]] = None
+    search_queries: Optional[List[str]] = None
 
 def get_active_text_port() -> int:
     try:
@@ -130,34 +131,32 @@ def generate_search_queries(prompt: str) -> List[str]:
         return [" ".join(words[:3]), " ".join(words[1:4]), " ".join(words[2:5])][:3]
     return [prompt[:50]]
 
-def get_google_image_urls(queries: List[str]) -> List[str]:
-    api_key = os.environ.get("GOOGLE_IMAGE_API_KEY")
-    cx_id = os.environ.get("GOOGLE_IMAGE_CX")
-    if not api_key or not cx_id:
-        print("GOOGLE_IMAGE_API_KEY or GOOGLE_IMAGE_CX not configured. Using high-quality picsum.photos fallback urls.")
-        import hashlib
-        urls = []
-        for i, q in enumerate(queries[:3]):
-            h = hashlib.md5(q.encode('utf-8')).hexdigest()[:8]
-            urls.append(f"https://picsum.photos/seed/{h}_{i}/512/512")
-        return urls
+def get_ddg_image_urls(queries: List[str]) -> List[str]:
+    from ddgs import DDGS
+    import hashlib
     
     urls = []
     seen = set()
+    print(f"Querying DuckDuckGo Image Search for queries: {queries}")
+    
     for q in queries:
         try:
-            url = f"https://www.googleapis.com/customsearch/v1?key={api_key}&cx={cx_id}&q={requests.utils.quote(q)}&searchType=image&num=3"
-            r = requests.get(url, timeout=5)
-            if r.status_code == 200:
-                data = r.json()
-                items = data.get("items", [])
-                for item in items:
-                    img_url = item.get("link")
+            with DDGS() as ddgs:
+                results = list(ddgs.images(q, max_results=3))
+                for r in results:
+                    img_url = r.get("image")
                     if img_url and img_url not in seen:
                         seen.add(img_url)
                         urls.append(img_url)
         except Exception as e:
-            print(f"Error querying Google Image Search for '{q}': {e}")
+            print(f"Error querying DuckDuckGo Image Search for '{q}': {e}")
+            
+    if not urls:
+        print("DuckDuckGo search returned empty or was blocked. Using picsum.photos fallback urls.")
+        for i, q in enumerate(queries[:3]):
+            h = hashlib.md5(q.encode('utf-8')).hexdigest()[:8]
+            urls.append(f"https://picsum.photos/seed/{h}_{i}/512/512")
+            
     return urls
 
 def download_and_verify_images(urls: List[str]) -> Tuple[List[str], List[str]]:
@@ -220,11 +219,28 @@ def get_active_config() -> str:
         print(f"Error reading active config: {e}")
     return "Single 27B Coder"
 
+def clear_reference_images_folder():
+    folder = "/home/nicolas/vllm-server/web_view/reference_images"
+    if os.path.exists(folder):
+        print("Clearing old reference image files...")
+        for filename in os.listdir(folder):
+            file_path = os.path.join(folder, filename)
+            try:
+                if os.path.isfile(file_path) or os.path.islink(file_path):
+                    os.unlink(file_path)
+                elif os.path.isdir(file_path):
+                    import shutil
+                    shutil.rmtree(file_path)
+            except Exception as e:
+                print(f"Failed to delete {file_path}. Reason: {e}")
+
 @app.post("/v1/images/generations", response_model=ImageGenerationResponse)
 async def generate_image(request: ImageGenerationRequest):
     global pipe, ip_adapter_loaded
     if pipe is None:
         raise HTTPException(status_code=500, detail="Diffusion model not loaded")
+    
+    clear_reference_images_folder()
     
     try:
         width, height = 1024, 1024
@@ -239,6 +255,7 @@ async def generate_image(request: ImageGenerationRequest):
         
         # Reference images logic
         ref_image_urls = []
+        search_queries = None
         ip_images = None
         use_ip = False
         
@@ -247,8 +264,9 @@ async def generate_image(request: ImageGenerationRequest):
             try:
                 print("Starting reference image injection pipeline...")
                 queries = generate_search_queries(request.prompt)
+                search_queries = queries
                 print(f"Generated search queries: {queries}")
-                urls = get_google_image_urls(queries)
+                urls = get_ddg_image_urls(queries)
                 print(f"Found search URLs: {urls}")
                 local_paths, ref_image_urls = download_and_verify_images(urls)
                 print(f"Verified reference images: {local_paths}")
@@ -299,7 +317,8 @@ async def generate_image(request: ImageGenerationRequest):
         return ImageGenerationResponse(
             created=int(time.time()),
             data=data,
-            reference_images=ref_image_urls if ref_image_urls else None
+            reference_images=ref_image_urls if ref_image_urls else None,
+            search_queries=search_queries if search_queries else None
         )
         
     except Exception as e:
