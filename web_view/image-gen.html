@@ -108,33 +108,15 @@
 
       .image-wrapper {
         width: 100%;
-        aspect-ratio: 1 / 1;
         max-width: 512px;
-        background-color: #252525;
-        border: 2px dashed #3a3a3a;
+        aspect-ratio: 1 / 1;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        background-color: var(--bg);
         border-radius: 8px;
-        display: flex;
-        align-items: center;
-        justify-content: center;
+        border: 1px solid var(--border-color);
         overflow: hidden;
-        position: relative;
-      }
-
-      .image-placeholder {
-        display: flex;
-        flex-direction: column;
-        align-items: center;
-        justify-content: center;
-        color: var(--color-gray);
-        gap: 12px;
-        text-align: center;
-        padding: 20px;
-      }
-
-      .placeholder-icon {
-        width: 64px;
-        height: 64px;
-        fill: #444444;
       }
 
       .image-display {
@@ -143,12 +125,25 @@
         object-fit: contain;
       }
 
+      .image-placeholder {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        color: var(--color-gray);
+        gap: 12px;
+      }
+
+      .placeholder-icon {
+        width: 64px;
+        height: 64px;
+        fill: currentColor;
+      }
+
       .action-row {
         margin-top: 16px;
         width: 100%;
         display: flex;
         justify-content: center;
-        gap: 12px;
       }
 
       .controls-panel {
@@ -284,6 +279,41 @@
         align-items: center;
         justify-content: center;
       }
+
+      /* Reference Image Section Styles */
+      .reference-images-container {
+        margin-top: 4px;
+      }
+
+      .reference-images-grid {
+        display: grid;
+        grid-template-columns: repeat(3, 1fr);
+        gap: 10px;
+        margin-top: 6px;
+      }
+
+      .reference-image-item {
+        position: relative;
+        border-radius: 8px;
+        overflow: hidden;
+        border: 2px solid var(--border-color);
+        aspect-ratio: 1 / 1;
+        background-color: var(--bg);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        transition: border-color 0.2s ease;
+      }
+
+      .reference-image-item:hover {
+        border-color: var(--color-magenta);
+      }
+
+      .reference-image-item img {
+        width: 100%;
+        height: 100%;
+        object-fit: cover;
+      }
     </style>
   </head>
   <body>
@@ -364,6 +394,16 @@
             ></textarea>
           </div>
 
+          <!-- Reference Images Grid Section -->
+          <div
+            id="reference-images-container"
+            class="form-group reference-images-container"
+            style="display: none"
+          >
+            <label>Google Image Reference Injector (IP-Adapter)</label>
+            <div id="reference-images-grid" class="reference-images-grid"></div>
+          </div>
+
           <div class="form-group">
             <label for="negative-prompt">Negative Prompt (Optional)</label>
             <textarea
@@ -428,15 +468,19 @@
       const sizeInput = document.getElementById("size");
       const stepsInput = document.getElementById("steps");
       const guidanceInput = document.getElementById("guidance");
-      const guidanceLabel = document.getElementById("guidance-label");
       const btnGenerate = document.getElementById("btn-generate");
-      const btnDownload = document.getElementById("btn-download");
       const placeholder = document.getElementById("placeholder");
       const placeholderText = document.getElementById("placeholder-text");
       const imageDisplay = document.getElementById("image-display");
+      const btnDownload = document.getElementById("btn-download");
       const errorBox = document.getElementById("error-box");
+      const guidanceLabel = document.getElementById("guidance-label");
+      const refContainer = document.getElementById(
+        "reference-images-container",
+      );
+      const refGrid = document.getElementById("reference-images-grid");
 
-      // Update Guidance label
+      // Update guidance label
       guidanceInput.addEventListener("input", () => {
         guidanceLabel.innerText = `Guidance Scale: ${guidanceInput.value}`;
       });
@@ -470,6 +514,12 @@
         imageDisplay.style.display = "none";
         btnDownload.classList.add("disabled");
         btnDownload.href = "#";
+
+        // Clear reference image UI
+        if (refContainer && refGrid) {
+          refGrid.innerHTML = "";
+          refContainer.style.display = "none";
+        }
 
         try {
           const payload = {
@@ -519,6 +569,28 @@
               // Enable download
               btnDownload.href = finalUrl;
               btnDownload.classList.remove("disabled");
+
+              // Handle reference images if returned
+              const refImages = data.data.reference_images;
+              if (
+                refImages &&
+                refImages.length > 0 &&
+                refContainer &&
+                refGrid
+              ) {
+                refGrid.innerHTML = "";
+                refImages.forEach((url) => {
+                  const itemDiv = document.createElement("div");
+                  itemDiv.className = "reference-image-item";
+                  const img = document.createElement("img");
+                  img.src = url;
+                  img.alt = "Reference image";
+                  img.title = "Used as reference via IP-Adapter";
+                  itemDiv.appendChild(img);
+                  refGrid.appendChild(itemDiv);
+                });
+                refContainer.style.display = "flex";
+              }
             } else {
               throw new Error("No image URL or data returned by server");
             }

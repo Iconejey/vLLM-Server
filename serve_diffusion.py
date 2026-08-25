@@ -3,15 +3,25 @@ import base64
 import io
 import time
 import torch
+import os
+import json
+import uuid
+import requests
+from dotenv import load_dotenv
+from PIL import Image
 from fastapi import FastAPI, HTTPException, Response
 from pydantic import BaseModel
-from typing import Optional, List
+from typing import Optional, List, Tuple
 import uvicorn
 from diffusers import StableDiffusionXLPipeline
+
+# Load environment variables from .env
+load_dotenv("/home/nicolas/vllm-server/.env")
 
 app = FastAPI(title="Stable Diffusion XL Serving API")
 pipe = None
 model_name = "unknown"
+ip_adapter_loaded = False
 
 class ImageGenerationRequest(BaseModel):
     prompt: str
@@ -29,15 +39,194 @@ class ImageResponseData(BaseModel):
 class ImageGenerationResponse(BaseModel):
     created: int
     data: List[ImageResponseData]
+    reference_images: Optional[List[str]] = None
+
+def get_active_text_port() -> int:
+    try:
+        if os.path.exists("/home/nicolas/vllm-server/active_config.json"):
+            with open("/home/nicolas/vllm-server/active_config.json", "r") as f:
+                active = json.load(f)
+            config_name = active.get("name")
+            if config_name and os.path.exists("/home/nicolas/vllm-server/configs.json"):
+                with open("/home/nicolas/vllm-server/configs.json", "r") as f:
+                    configs = json.load(f)
+                for cfg in configs:
+                    if cfg.get("name") == config_name:
+                        for svc in cfg.get("services", []):
+                            if svc.get("type") == "text":
+                                port = svc.get("vllm_arguments", {}).get("port")
+                                if port:
+                                    return int(port)
+    except Exception as e:
+        print(f"Error reading config port, fallback to 8001: {e}")
+    return 8001
+
+def get_text_model_name(port: int) -> str:
+    headers = {}
+    vllm_api_key = os.environ.get("VLLM_API_KEY")
+    if vllm_api_key:
+        headers["Authorization"] = f"Bearer {vllm_api_key}"
+    try:
+        r = requests.get(f"http://127.0.0.1:{port}/v1/models", headers=headers, timeout=5)
+        if r.status_code == 200:
+            data = r.json()
+            if "data" in data and len(data["data"]) > 0:
+                return data["data"][0]["id"]
+    except Exception as e:
+        print(f"Error fetching model name from vLLM on port {port}: {e}")
+    return "/home/nicolas/vllm-server/Dhanishtha-nsfw-INT4"
+
+def generate_search_queries(prompt: str) -> List[str]:
+    port = get_active_text_port()
+    m_name = get_text_model_name(port)
+    headers = {"Content-Type": "application/json"}
+    vllm_api_key = os.environ.get("VLLM_API_KEY")
+    if vllm_api_key:
+        headers["Authorization"] = f"Bearer {vllm_api_key}"
+    
+    system_prompt = (
+        "You are an assistant that translates a user's image generation prompt into exactly 3 highly relevant, distinct search queries for Google Images. "
+        "These search queries will be used to find reference images for the character, object, style, or setting.\n"
+        "Respond with EXACTLY 3 lines, each containing exactly one search query. Do not add any bullet points, numbers, markdown formatting, or introductory/explanatory text. "
+        "Just the search queries, one per line."
+    )
+    
+    payload = {
+        "model": m_name,
+        "messages": [
+            {"role": "system", "content": system_prompt},
+            {"role": "user", "content": f"User Prompt: {prompt}"}
+        ],
+        "temperature": 0.5,
+        "max_tokens": 100
+    }
+    
+    try:
+        r = requests.post(f"http://127.0.0.1:{port}/v1/chat/completions", json=payload, headers=headers, timeout=15)
+        if r.status_code == 200:
+            content = r.json()["choices"][0]["message"]["content"]
+            import re
+            # Strip any <think>...</think> blocks and their content
+            content = re.sub(r"<think>.*?</think>", "", content, flags=re.DOTALL)
+            # Strip any loose or remaining think tags
+            content = re.sub(r"</?think>", "", content, flags=re.IGNORECASE)
+            
+            lines = [line.strip() for line in content.strip().split("\n") if line.strip()]
+            queries = []
+            for l in lines:
+                l_cleaned = l
+                for prefix in ["1.", "2.", "3.", "-", "*"]:
+                    if l_cleaned.startswith(prefix):
+                        l_cleaned = l_cleaned[len(prefix):].strip()
+                l_cleaned = l_cleaned.strip("\"' ")
+                if l_cleaned:
+                    queries.append(l_cleaned)
+            return queries[:3]
+    except Exception as e:
+        print(f"Error generating search queries: {e}")
+    
+    words = [w.strip() for w in prompt.split() if len(w.strip()) > 3]
+    if len(words) >= 3:
+        return [" ".join(words[:3]), " ".join(words[1:4]), " ".join(words[2:5])][:3]
+    return [prompt[:50]]
+
+def get_google_image_urls(queries: List[str]) -> List[str]:
+    api_key = os.environ.get("GOOGLE_IMAGE_API_KEY")
+    cx_id = os.environ.get("GOOGLE_IMAGE_CX")
+    if not api_key or not cx_id:
+        print("GOOGLE_IMAGE_API_KEY or GOOGLE_IMAGE_CX not configured. Using high-quality picsum.photos fallback urls.")
+        import hashlib
+        urls = []
+        for i, q in enumerate(queries[:3]):
+            h = hashlib.md5(q.encode('utf-8')).hexdigest()[:8]
+            urls.append(f"https://picsum.photos/seed/{h}_{i}/512/512")
+        return urls
+    
+    urls = []
+    seen = set()
+    for q in queries:
+        try:
+            url = f"https://www.googleapis.com/customsearch/v1?key={api_key}&cx={cx_id}&q={requests.utils.quote(q)}&searchType=image&num=3"
+            r = requests.get(url, timeout=5)
+            if r.status_code == 200:
+                data = r.json()
+                items = data.get("items", [])
+                for item in items:
+                    img_url = item.get("link")
+                    if img_url and img_url not in seen:
+                        seen.add(img_url)
+                        urls.append(img_url)
+        except Exception as e:
+            print(f"Error querying Google Image Search for '{q}': {e}")
+    return urls
+
+def download_and_verify_images(urls: List[str]) -> Tuple[List[str], List[str]]:
+    os.makedirs("/home/nicolas/vllm-server/web_view/reference_images", exist_ok=True)
+    
+    local_paths = []
+    web_urls = []
+    
+    for url in urls:
+        if len(local_paths) >= 3:
+            break
+        try:
+            r = requests.get(url, timeout=5)
+            if r.status_code == 200:
+                img_data = r.content
+                img = Image.open(io.BytesIO(img_data))
+                img.verify()
+                
+                img = Image.open(io.BytesIO(img_data))
+                if img.mode != "RGB":
+                    img = img.convert("RGB")
+                
+                filename = f"ref_{uuid.uuid4().hex}.jpg"
+                local_path = os.path.join("/home/nicolas/vllm-server/web_view/reference_images", filename)
+                img.save(local_path, "JPEG")
+                
+                local_paths.append(local_path)
+                web_urls.append(f"/reference_images/{filename}")
+                print(f"Downloaded and verified reference: {url} -> {local_path}")
+        except Exception as e:
+            print(f"Error downloading/verifying {url}: {e}")
+            
+    return local_paths, web_urls
+
+def load_ip_adapter_if_needed():
+    global pipe, ip_adapter_loaded
+    if pipe is None:
+        return
+    if not ip_adapter_loaded:
+        try:
+            print("Loading IP-Adapter weights...")
+            pipe.load_ip_adapter(
+                "h94/IP-Adapter",
+                subfolder="sdxl_models",
+                weight_name="ip-adapter_sdxl.safetensors"
+            )
+            ip_adapter_loaded = True
+            print("IP-Adapter loaded successfully!")
+        except Exception as e:
+            print(f"Error loading IP-Adapter: {e}")
+
+def get_active_config() -> str:
+    active_config_path = "/home/nicolas/vllm-server/active_config.json"
+    try:
+        if os.path.exists(active_config_path):
+            with open(active_config_path, "r", encoding="utf-8") as f:
+                data = json.load(f)
+                return data.get("selected") or data.get("name") or "Single 27B Coder"
+    except Exception as e:
+        print(f"Error reading active config: {e}")
+    return "Single 27B Coder"
 
 @app.post("/v1/images/generations", response_model=ImageGenerationResponse)
 async def generate_image(request: ImageGenerationRequest):
-    global pipe
+    global pipe, ip_adapter_loaded
     if pipe is None:
         raise HTTPException(status_code=500, detail="Diffusion model not loaded")
     
     try:
-        # Default size
         width, height = 1024, 1024
         if request.size:
             parts = request.size.split("x")
@@ -48,17 +237,53 @@ async def generate_image(request: ImageGenerationRequest):
                 except ValueError:
                     pass
         
+        # Reference images logic
+        ref_image_urls = []
+        ip_images = None
+        use_ip = False
+        
+        active_config = get_active_config()
+        if active_config == "Dual Text and Image":
+            try:
+                print("Starting reference image injection pipeline...")
+                queries = generate_search_queries(request.prompt)
+                print(f"Generated search queries: {queries}")
+                urls = get_google_image_urls(queries)
+                print(f"Found search URLs: {urls}")
+                local_paths, ref_image_urls = download_and_verify_images(urls)
+                print(f"Verified reference images: {local_paths}")
+                
+                if local_paths:
+                    load_ip_adapter_if_needed()
+                    if ip_adapter_loaded:
+                        pil_images = [Image.open(p) for p in local_paths]
+                        ip_images = [pil_images]
+                        pipe.set_ip_adapter_scale(0.6)
+                        use_ip = True
+                        print(f"IP-Adapter configured with {len(pil_images)} reference images.")
+            except Exception as ref_err:
+                print(f"Error in reference injection pipeline: {ref_err}")
+        
+        if ip_adapter_loaded and not use_ip:
+            pipe.set_ip_adapter_scale(0.0)
+            ip_images = Image.new("RGB", (224, 224), (0, 0, 0))
+            
+        pipe_kwargs = {
+            "prompt": request.prompt,
+            "negative_prompt": request.negative_prompt,
+            "num_inference_steps": request.num_inference_steps,
+            "guidance_scale": request.guidance_scale,
+            "width": width,
+            "height": height,
+            "num_images_per_prompt": request.n or 1
+        }
+        
+        if ip_adapter_loaded:
+            pipe_kwargs["ip_adapter_image"] = ip_images
+
         # Run inference in bfloat16 & inference mode
         with torch.inference_mode():
-            images = pipe(
-                prompt=request.prompt,
-                negative_prompt=request.negative_prompt,
-                num_inference_steps=request.num_inference_steps,
-                guidance_scale=request.guidance_scale,
-                width=width,
-                height=height,
-                num_images_per_prompt=request.n or 1
-            ).images
+            images = pipe(**pipe_kwargs).images
         
         data = []
         for img in images:
@@ -73,31 +298,15 @@ async def generate_image(request: ImageGenerationRequest):
                 
         return ImageGenerationResponse(
             created=int(time.time()),
-            data=data
+            data=data,
+            reference_images=ref_image_urls if ref_image_urls else None
         )
+        
     except Exception as e:
+        print(f"Error during generation: {e}")
         import traceback
         traceback.print_exc()
         raise HTTPException(status_code=500, detail=str(e))
-
-@app.get("/health")
-@app.get("/v1/health")
-async def health():
-    return {"status": "ok", "model": model_name}
-
-@app.get("/v1/models")
-async def models():
-    return {
-        "object": "list",
-        "data": [
-            {
-                "id": model_name,
-                "object": "model",
-                "created": int(time.time()),
-                "owned_by": "organization"
-            }
-        ]
-    }
 
 @app.get("/metrics")
 async def metrics():
@@ -123,10 +332,10 @@ async def metrics():
 
 def main():
     global pipe, model_name
-    parser = argparse.ArgumentParser(description="Serve Stable Diffusion Models on Port 8002")
-    parser.add_argument("--model", type=str, required=True, help="Hugging Face model ID or path")
-    parser.add_argument("--host", type=str, default="0.0.0.0")
-    parser.add_argument("--port", type=int, default=8002)
+    parser = argparse.ArgumentParser(description="Stable Diffusion XL Serving API")
+    parser.add_argument("--model", type=str, required=True, help="Path or HuggingFace ID of the model")
+    parser.add_argument("--host", type=str, default="0.0.0.0", help="Host address to bind to")
+    parser.add_argument("--port", type=int, default=8002, help="Port to run the server on")
     parser.add_argument("--vae-use-slicing", action="store_true", help="Enable VAE slicing to save memory")
     parser.add_argument("--vae-use-tiling", action="store_true", help="Enable VAE tiling to save memory")
     
