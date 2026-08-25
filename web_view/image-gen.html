@@ -496,7 +496,54 @@
           <div id="error-box" class="error-box"></div>
 
           <div class="form-group">
-            <label for="prompt">Prompt</label>
+            <div
+              style="
+                display: flex;
+                justify-content: space-between;
+                align-items: center;
+                margin-bottom: 5px;
+              "
+            >
+              <label for="prompt" style="margin-bottom: 0">Prompt</label>
+              <button
+                id="btn-enhance-prompt"
+                class="btn"
+                style="
+                  background: linear-gradient(
+                    135deg,
+                    var(--color-magenta),
+                    var(--color-blue)
+                  );
+                  color: var(--bg);
+                  font-weight: bold;
+                  border: none;
+                  border-radius: 4px;
+                  padding: 4px 10px;
+                  cursor: pointer;
+                  font-size: 11px;
+                  text-transform: uppercase;
+                  letter-spacing: 0.5px;
+                  display: flex;
+                  align-items: center;
+                  gap: 4px;
+                  height: auto;
+                  line-height: normal;
+                "
+              >
+                <svg
+                  width="12"
+                  height="12"
+                  viewBox="0 0 24 24"
+                  fill="currentColor"
+                  style="vertical-align: middle"
+                >
+                  <path
+                    d="M12 2l2.4 4.8 5.3.8-3.8 3.8.9 5.3-4.8-2.5-4.8 2.5.9-5.3-3.8-3.8 5.3-.8L12 2zm0 4.2l-1.4 2.8-3.1.4 2.2 2.2-.5 3.1 2.8-1.5 2.8 1.5-.5-3.1 2.2-2.2-3.1-.4L12 6.2z"
+                  />
+                </svg>
+                Enhance Prompt
+              </button>
+            </div>
             <textarea
               id="prompt"
               placeholder="Describe the image you want to generate..."
@@ -574,7 +621,8 @@
             <textarea
               id="negative-prompt"
               placeholder="Elements to exclude from the image..."
-            ></textarea>
+            >
+3d render, photo, realistic, 3d model, CGI, bad anatomy, bad hands, missing fingers, extra fingers, extra limbs, fused fingers, misplaced limbs, distorted face, blurry, bad proportions, unnatural body shape, low quality, worst quality, cropped, watermark, signature, text, oversaturated, lowres</textarea>
           </div>
 
           <div class="form-row">
@@ -646,6 +694,9 @@
       const refGrid = document.getElementById("reference-images-grid");
       const queriesBox = document.getElementById("search-queries-box");
       const queriesList = document.getElementById("search-queries-list");
+
+      // Enhance Prompt Elements
+      const btnEnhancePrompt = document.getElementById("btn-enhance-prompt");
 
       // Selected Reference Images State and Logic
       let selectedReferenceUrls = [];
@@ -725,6 +776,61 @@
       // Update guidance label
       guidanceInput.addEventListener("input", () => {
         guidanceLabel.innerText = `Guidance Scale: ${guidanceInput.value}`;
+      });
+
+      // Enhance Prompt Event Listener
+      btnEnhancePrompt.addEventListener("click", async () => {
+        const prompt = promptInput.value.trim();
+        if (!prompt) {
+          alert("Please enter a prompt to enhance.");
+          return;
+        }
+
+        const originalBtnHTML = btnEnhancePrompt.innerHTML;
+        btnEnhancePrompt.disabled = true;
+        btnEnhancePrompt.innerHTML = `
+          <span style="display: flex; align-items: center; gap: 4px;">
+            <span class="loader" style="
+              display: inline-block;
+              width: 10px;
+              height: 10px;
+              border: 2px solid var(--bg);
+              border-top: 2px solid transparent;
+              border-radius: 50%;
+              animation: spin 1s linear infinite;
+              margin: 0;
+            "></span>
+            Enhancing...
+          </span>
+        `;
+
+        try {
+          const response = await fetch("/api/image/enhance-prompt", {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+            },
+            body: JSON.stringify({ prompt }),
+          });
+
+          if (!response.ok) {
+            const errData = await response.json().catch(() => ({}));
+            throw new Error(errData.error || "Failed to enhance prompt");
+          }
+
+          const data = await response.json();
+          if (data.success && data.enhancedText) {
+            // Set the optimized prompt directly in the textarea (backend handles cleanup)
+            promptInput.value = data.enhancedText;
+          } else {
+            throw new Error("No enhanced text returned from API.");
+          }
+        } catch (err) {
+          alert("Error enhancing prompt: " + err.message);
+        } finally {
+          btnEnhancePrompt.disabled = false;
+          btnEnhancePrompt.innerHTML = originalBtnHTML;
+        }
       });
 
       // Generate handler

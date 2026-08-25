@@ -228,9 +228,13 @@ async def generate_image(request: ImageGenerationRequest):
             pipe.set_ip_adapter_scale(0.0)
             ip_images = Image.new("RGB", (224, 224), (0, 0, 0))
             
+        neg_prompt = request.negative_prompt
+        if not neg_prompt or not neg_prompt.strip():
+            neg_prompt = "3d render, photo, realistic, 3d model, CGI, bad anatomy, bad hands, missing fingers, extra fingers, extra limbs, fused fingers, misplaced limbs, distorted face, blurry, bad proportions, unnatural body shape, low quality, worst quality, cropped, watermark, signature, text, oversaturated, lowres"
+
         pipe_kwargs = {
             "prompt": request.prompt,
-            "negative_prompt": request.negative_prompt,
+            "negative_prompt": neg_prompt,
             "num_inference_steps": request.num_inference_steps,
             "guidance_scale": request.guidance_scale,
             "width": width,
