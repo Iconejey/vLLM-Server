@@ -858,6 +858,7 @@ app.post("/api/image/generate", async (req, res) => {
       num_inference_steps,
       guidance_scale,
       size,
+      reference_urls,
     } = req.body;
     if (!port) {
       return res
@@ -887,6 +888,7 @@ app.post("/api/image/generate", async (req, res) => {
           guidance_scale: guidance_scale ? parseFloat(guidance_scale) : 7.5,
           size: size || "1024x1024",
           response_format: "url",
+          reference_urls: reference_urls || undefined,
         }),
       },
     );
@@ -904,6 +906,7 @@ app.post("/api/image/generate", async (req, res) => {
     res.status(500).json({ success: false, error: err.message });
   }
 });
+
 
 // Fallback: serve index.html for unknown routes
 app.get("*", (req, res) => {

@@ -31,6 +31,7 @@ class ImageGenerationRequest(BaseModel):
     response_format: Optional[str] = "b64_json"
     num_inference_steps: Optional[int] = 30
     guidance_scale: Optional[float] = 7.5
+    reference_urls: Optional[List[str]] = None
 
 class ImageResponseData(BaseModel):
     b64_json: Optional[str] = None
@@ -77,60 +78,6 @@ def get_text_model_name(port: int) -> str:
         print(f"Error fetching model name from vLLM on port {port}: {e}")
     return "/home/nicolas/vllm-server/Dhanishtha-nsfw-INT4"
 
-def generate_search_queries(prompt: str) -> List[str]:
-    port = get_active_text_port()
-    m_name = get_text_model_name(port)
-    headers = {"Content-Type": "application/json"}
-    vllm_api_key = os.environ.get("VLLM_API_KEY")
-    if vllm_api_key:
-        headers["Authorization"] = f"Bearer {vllm_api_key}"
-    
-    system_prompt = (
-        "You are an assistant that translates a user's image generation prompt into exactly 3 highly relevant, distinct search queries for Google Images. "
-        "These search queries will be used to find reference images for the character, object, style, or setting.\n"
-        "Respond with EXACTLY 3 lines, each containing exactly one search query. Do not add any bullet points, numbers, markdown formatting, or introductory/explanatory text. "
-        "Just the search queries, one per line."
-    )
-    
-    payload = {
-        "model": m_name,
-        "messages": [
-            {"role": "system", "content": system_prompt},
-            {"role": "user", "content": f"User Prompt: {prompt}"}
-        ],
-        "temperature": 0.5,
-        "max_tokens": 100
-    }
-    
-    try:
-        r = requests.post(f"http://127.0.0.1:{port}/v1/chat/completions", json=payload, headers=headers, timeout=15)
-        if r.status_code == 200:
-            content = r.json()["choices"][0]["message"]["content"]
-            import re
-            # Strip any <think>...</think> blocks and their content
-            content = re.sub(r"<think>.*?</think>", "", content, flags=re.DOTALL)
-            # Strip any loose or remaining think tags
-            content = re.sub(r"</?think>", "", content, flags=re.IGNORECASE)
-            
-            lines = [line.strip() for line in content.strip().split("\n") if line.strip()]
-            queries = []
-            for l in lines:
-                l_cleaned = l
-                for prefix in ["1.", "2.", "3.", "-", "*"]:
-                    if l_cleaned.startswith(prefix):
-                        l_cleaned = l_cleaned[len(prefix):].strip()
-                l_cleaned = l_cleaned.strip("\"' ")
-                if l_cleaned:
-                    queries.append(l_cleaned)
-            return queries[:3]
-    except Exception as e:
-        print(f"Error generating search queries: {e}")
-    
-    words = [w.strip() for w in prompt.split() if len(w.strip()) > 3]
-    if len(words) >= 3:
-        return [" ".join(words[:3]), " ".join(words[1:4]), " ".join(words[2:5])][:3]
-    return [prompt[:50]]
-
 def get_ddg_image_urls(queries: List[str]) -> List[str]:
     from ddgs import DDGS
     import hashlib
@@ -142,7 +89,7 @@ def get_ddg_image_urls(queries: List[str]) -> List[str]:
     for q in queries:
         try:
             with DDGS() as ddgs:
-                results = list(ddgs.images(q, max_results=3))
+                results = list(ddgs.images(q, safesearch="off", max_results=3, backend="bing"))
                 for r in results:
                     img_url = r.get("image")
                     if img_url and img_url not in seen:
@@ -166,8 +113,6 @@ def download_and_verify_images(urls: List[str]) -> Tuple[List[str], List[str]]:
     web_urls = []
     
     for url in urls:
-        if len(local_paths) >= 3:
-            break
         try:
             r = requests.get(url, timeout=5)
             if r.status_code == 200:
@@ -263,22 +208,19 @@ async def generate_image(request: ImageGenerationRequest):
         if active_config == "Dual Text and Image":
             try:
                 print("Starting reference image injection pipeline...")
-                queries = generate_search_queries(request.prompt)
-                search_queries = queries
-                print(f"Generated search queries: {queries}")
-                urls = get_ddg_image_urls(queries)
-                print(f"Found search URLs: {urls}")
-                local_paths, ref_image_urls = download_and_verify_images(urls)
-                print(f"Verified reference images: {local_paths}")
-                
-                if local_paths:
-                    load_ip_adapter_if_needed()
-                    if ip_adapter_loaded:
-                        pil_images = [Image.open(p) for p in local_paths]
-                        ip_images = [pil_images]
-                        pipe.set_ip_adapter_scale(0.6)
-                        use_ip = True
-                        print(f"IP-Adapter configured with {len(pil_images)} reference images.")
+                if request.reference_urls and len(request.reference_urls) > 0:
+                    print(f"Using explicit reference_urls: {request.reference_urls}")
+                    local_paths, ref_image_urls = download_and_verify_images(request.reference_urls)
+                    print(f"Verified reference images: {local_paths}")
+                    
+                    if local_paths:
+                        load_ip_adapter_if_needed()
+                        if ip_adapter_loaded:
+                            pil_images = [Image.open(p) for p in local_paths]
+                            ip_images = [pil_images]
+                            pipe.set_ip_adapter_scale(0.6)
+                            use_ip = True
+                            print(f"IP-Adapter configured with {len(pil_images)} reference images.")
             except Exception as ref_err:
                 print(f"Error in reference injection pipeline: {ref_err}")
         

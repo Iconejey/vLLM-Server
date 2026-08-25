@@ -346,6 +346,83 @@
         height: 100%;
         object-fit: cover;
       }
+
+      /* Interactive selected / search results styling */
+      .selected-images-container {
+        margin-top: 12px;
+        background-color: rgba(255, 255, 255, 0.02);
+        border: 1px dashed var(--border-color);
+        border-radius: 8px;
+        padding: 12px;
+      }
+      .selected-images-grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fill, minmax(80px, 1fr));
+        gap: 12px;
+        margin-top: 8px;
+      }
+      .selected-image-item {
+        position: relative;
+        border-radius: 8px;
+        overflow: hidden;
+        border: 2px solid var(--color-magenta);
+        aspect-ratio: 1 / 1;
+        cursor: pointer;
+      }
+      .selected-image-item:hover::after {
+        content: "Remove";
+        position: absolute;
+        inset: 0;
+        background: rgba(240, 113, 120, 0.8);
+        color: var(--bg);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        font-weight: bold;
+        font-size: 14px;
+      }
+      .selected-image-item img {
+        width: 100%;
+        height: 100%;
+        object-fit: cover;
+      }
+      .search-results-container {
+        margin-top: 12px;
+        max-height: 250px;
+        overflow-y: auto;
+        border: 1px solid var(--border-color);
+        border-radius: 8px;
+        padding: 8px;
+        background-color: rgba(0, 0, 0, 0.2);
+      }
+      .search-results-grid {
+        display: grid;
+        grid-template-columns: repeat(4, 1fr);
+        gap: 8px;
+      }
+      .search-result-item {
+        position: relative;
+        border-radius: 6px;
+        overflow: hidden;
+        border: 1px solid var(--border-color);
+        aspect-ratio: 1 / 1;
+        cursor: pointer;
+        transition: all 0.2s;
+      }
+      .search-result-item:hover {
+        border-color: var(--color-magenta);
+        transform: scale(1.02);
+      }
+      .search-result-item.selected {
+        border-color: var(--color-green);
+        border-width: 3px;
+        opacity: 0.6;
+      }
+      .search-result-item img {
+        width: 100%;
+        height: 100%;
+        object-fit: cover;
+      }
     </style>
   </head>
   <body>
@@ -424,6 +501,54 @@
               id="prompt"
               placeholder="Describe the image you want to generate..."
             ></textarea>
+          </div>
+
+          <!-- Import Reference Image by URL -->
+          <div class="form-group" style="margin-top: 8px">
+            <label for="ref-url-input"
+              >Import Reference Image by URL (Optional)</label
+            >
+            <div style="display: flex; gap: 8px">
+              <input
+                type="text"
+                id="ref-url-input"
+                placeholder="Paste direct image URL (e.g. https://...) and press Add..."
+                style="flex: 1"
+              />
+              <button
+                id="btn-add-ref-url"
+                class="btn"
+                style="
+                  background-color: var(--color-blue);
+                  color: var(--bg);
+                  font-weight: bold;
+                  border: none;
+                  border-radius: 6px;
+                  padding: 0 16px;
+                  cursor: pointer;
+                  height: 42px;
+                "
+              >
+                Add URL
+              </button>
+            </div>
+          </div>
+
+          <!-- Selected Reference Images Container -->
+          <div
+            id="selected-ref-container"
+            class="selected-images-container"
+            style="display: none"
+          >
+            <label
+              style="
+                color: var(--color-magenta);
+                font-size: 13px;
+                font-weight: 600;
+              "
+              >Selected Reference Images (Click to remove):</label
+            >
+            <div id="selected-ref-grid" class="selected-images-grid"></div>
           </div>
 
           <!-- Reference Images Grid Section -->
@@ -522,6 +647,81 @@
       const queriesBox = document.getElementById("search-queries-box");
       const queriesList = document.getElementById("search-queries-list");
 
+      // Selected Reference Images State and Logic
+      let selectedReferenceUrls = [];
+
+      const refUrlInput = document.getElementById("ref-url-input");
+      const btnAddRefUrl = document.getElementById("btn-add-ref-url");
+      const selectedRefContainer = document.getElementById(
+        "selected-ref-container",
+      );
+      const selectedRefGrid = document.getElementById("selected-ref-grid");
+
+      // Handle Adding Reference URL
+      btnAddRefUrl.addEventListener("click", () => {
+        const url = refUrlInput.value.trim();
+        if (!url) return;
+
+        // Basic URL validation
+        try {
+          new URL(url);
+        } catch (_) {
+          alert(
+            "Please enter a valid absolute URL (e.g., https://example.com/image.png).",
+          );
+          return;
+        }
+
+        if (selectedReferenceUrls.includes(url)) {
+          alert("This reference URL has already been added.");
+          return;
+        }
+
+        selectedReferenceUrls.push(url);
+        refUrlInput.value = "";
+        renderSelectedReferences();
+      });
+
+      // Allow triggering add with Enter key
+      refUrlInput.addEventListener("keydown", (e) => {
+        if (e.key === "Enter") {
+          e.preventDefault();
+          btnAddRefUrl.click();
+        }
+      });
+
+      // Render Selected Reference Images Grid
+      function renderSelectedReferences() {
+        selectedRefGrid.innerHTML = "";
+        if (selectedReferenceUrls.length === 0) {
+          selectedRefContainer.style.display = "none";
+          return;
+        }
+
+        selectedReferenceUrls.forEach((url) => {
+          const item = document.createElement("div");
+          item.className = "selected-image-item";
+
+          const img = document.createElement("img");
+          img.src = url;
+          img.alt = "Selected Reference";
+
+          item.appendChild(img);
+
+          item.addEventListener("click", () => {
+            // Remove selection
+            selectedReferenceUrls = selectedReferenceUrls.filter(
+              (u) => u !== url,
+            );
+            renderSelectedReferences();
+          });
+
+          selectedRefGrid.appendChild(item);
+        });
+
+        selectedRefContainer.style.display = "block";
+      }
+
       // Update guidance label
       guidanceInput.addEventListener("input", () => {
         guidanceLabel.innerText = `Guidance Scale: ${guidanceInput.value}`;
@@ -575,6 +775,10 @@
             num_inference_steps: parseInt(stepsInput.value) || 30,
             guidance_scale: parseFloat(guidanceInput.value) || 7.5,
             size: sizeInput.value,
+            reference_urls:
+              selectedReferenceUrls.length > 0
+                ? selectedReferenceUrls
+                : undefined,
           };
 
           const response = await fetch("/api/image/generate", {
