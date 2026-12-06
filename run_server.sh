@@ -18,5 +18,12 @@ export PATH="$CUDA_HOME/bin:$PATH"
 # Define your secure custom API key here
 export VLLM_API_KEY="sk-qwen-dual-gpu-secure-2026"
 
+# Ensure any orphaned vLLM worker processes are cleared before launching
+pkill -9 -f "vllm.entrypoints" || true
+pkill -9 -f "multiprocessing.spawn" || true
+pkill -9 -f "Worker_TP" || true
+pkill -9 -f "APIServer" || true
+sleep 1
+
 # Run our dynamic launch helper to evaluate the correct startup command(s)
 eval "$(node launch_vllm.js)"

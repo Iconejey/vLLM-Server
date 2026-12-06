@@ -159,10 +159,10 @@ def get_active_config() -> str:
         if os.path.exists(active_config_path):
             with open(active_config_path, "r", encoding="utf-8") as f:
                 data = json.load(f)
-                return data.get("selected") or data.get("name") or "Single 27B Coder"
+                return data.get("selected") or data.get("name") or "Single 27B Coder Qwen 3.8"
     except Exception as e:
         print(f"Error reading active config: {e}")
-    return "Single 27B Coder"
+    return "Single 27B Coder Qwen 3.8"
 
 def clear_reference_images_folder():
     folder = "/home/nicolas/vllm-server/web_view/reference_images"

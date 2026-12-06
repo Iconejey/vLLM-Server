@@ -495,7 +495,7 @@ app.get('/stats', async (req, res) => {
 		const ssd = getSsdUsage();
 		const serviceStatus = getVllmServiceStatus();
 
-		let selectedConfigName = 'Single 27B Coder';
+		let selectedConfigName = 'Single 27B Coder Qwen 3.8';
 		const configsPath = path.join('/home/nicolas/vllm-server', 'configs.json');
 		const activePath = path.join('/home/nicolas/vllm-server', 'active_config.json');
 
@@ -642,7 +642,7 @@ app.post('/api/vllm/test-speed', async (req, res) => {
 			configs = JSON.parse(fs.readFileSync(configsPath, 'utf8'));
 		}
 
-		let selectedName = 'Single 27B Coder';
+		let selectedName = 'Single 27B Coder Qwen 3.8';
 		if (fs.existsSync(activePath)) {
 			try {
 				const activeData = JSON.parse(fs.readFileSync(activePath, 'utf8'));
@@ -756,7 +756,7 @@ function getActiveTextPort() {
 		configs = JSON.parse(fs.readFileSync(configsPath, 'utf8'));
 	}
 
-	let selectedName = 'Single 27B Coder';
+	let selectedName = 'Single 27B Coder Qwen 3.8';
 	if (fs.existsSync(activePath)) {
 		try {
 			const activeData = JSON.parse(fs.readFileSync(activePath, 'utf8'));
