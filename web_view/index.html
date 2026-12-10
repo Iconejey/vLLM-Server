@@ -1,164 +1,129 @@
 <!doctype html>
 <html lang="en">
-  <head>
-    <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="theme-color" content="#191919" />
-    <title>vLLM Server Manager & Monitor</title>
-    <link rel="manifest" href="/manifest.json" />
-    <link
-      rel="icon"
-      type="image/png"
-      href="https://icons.ngwy.fr/maskable/memory/c792ea/131313/512/512"
-    />
-    <link
-      rel="apple-touch-icon"
-      href="https://icons.ngwy.fr/maskable/memory/c792ea/131313/512/512"
-    />
-    <link rel="stylesheet" href="/style.css" />
-  </head>
-  <body>
-    <div class="container">
-      <header>
-        <h1>vLLM Server Manager & Monitor</h1>
-        <div id="system-status" class="system-status-pill status-inactive">
-          System: Offline
-        </div>
-      </header>
+	<head>
+		<meta charset="UTF-8" />
+		<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+		<meta name="theme-color" content="#191919" />
+		<title>vLLM Server Manager & Monitor</title>
+		<link rel="manifest" href="/manifest.json" />
+		<link rel="icon" type="image/png" href="https://icons.ngwy.fr/maskable/memory/c792ea/131313/512/512" />
+		<link rel="apple-touch-icon" href="https://icons.ngwy.fr/maskable/memory/c792ea/131313/512/512" />
+		<link rel="stylesheet" href="/style.css" />
+	</head>
+	<body>
+		<div class="container">
+			<header>
+				<h1>vLLM Server Manager & Monitor</h1>
+				<div id="system-status" class="system-status-pill status-inactive">System: Offline</div>
+			</header>
 
-      <div id="message-box" class="message-box"></div>
+			<div id="message-box" class="message-box"></div>
 
-      <div class="dashboard-grid">
-        <!-- Card 1: Server Config & Status -->
-        <section class="card">
-          <h2 class="card-title">Server Configuration & Status</h2>
-          <div id="config-card-list" class="config-card-list">
-            <!-- Dynamically populated config cards go here -->
-            <div style="color: #64748b; font-size: 13px; grid-column: span 2">
-              Loading configurations...
-            </div>
-          </div>
-          <div class="controls-panel">
-            <button id="btn-start" class="btn btn-start" style="display: none">
-              Start vLLM
-            </button>
-            <button id="btn-stop" class="btn btn-stop" style="display: none">
-              Stop vLLM
-            </button>
-            <button
-              id="btn-restart"
-              class="btn btn-restart"
-              style="display: none"
-            >
-              Restart Engine
-            </button>
-          </div>
-        </section>
+			<div class="dashboard-grid">
+				<!-- Card 1: Server Config & Status -->
+				<section class="card">
+					<h2 class="card-title">Server Configuration & Status</h2>
+					<div id="config-card-list" class="config-card-list">
+						<!-- Dynamically populated config cards go here -->
+						<div style="color: #64748b; font-size: 13px; grid-column: span 2">Loading configurations...</div>
+					</div>
+					<div class="controls-panel">
+						<button id="btn-start" class="btn btn-start" style="display: none">Start vLLM</button>
+						<button id="btn-stop" class="btn btn-stop" style="display: none">Stop vLLM</button>
+						<button id="btn-restart" class="btn btn-restart" style="display: none">Restart Engine</button>
+					</div>
 
-        <!-- Card 2: CPU and SSD -->
-        <section class="card">
-          <h2 class="card-title">System Hardware Resources</h2>
-          <div class="resource-grid">
-            <!-- CPU Resource -->
-            <div class="resource-item">
-              <div class="resource-header">
-                <span>CPU Core Resources</span>
-                <span id="cpu-val" class="value">0%</span>
-              </div>
-              <div class="progress-bar-container">
-                <div
-                  id="cpu-progress"
-                  class="progress-bar cpu-bar"
-                  style="width: 0%"
-                ></div>
-              </div>
-              <div class="temperature-badge">
-                <span>Temp:</span>
-                <span id="cpu-temp-val" class="temp-val">N/A</span>
-              </div>
-            </div>
+					<!-- Model Download / Loading Progress Container -->
+					<div id="download-progress-container" class="download-progress-card" style="display: none">
+						<div class="download-progress-header">
+							<span class="download-title">
+								<span class="download-spinner"></span>
+								<span id="download-stage-text">Downloading Model Weights</span>
+							</span>
+							<span id="download-percent-text" class="download-percent">0%</span>
+						</div>
+						<div class="progress-bar-bg">
+							<div id="download-progress-fill" class="progress-bar-fill" style="width: 0%"></div>
+						</div>
+						<div class="download-details">
+							<div id="download-model-text" class="download-model-text"></div>
+							<div class="download-meta-row">
+								<span id="download-detail-text" class="download-detail-text">0.00 / 0.00 GB</span>
+								<span id="download-speed-text" class="download-speed-text">0 MB/s</span>
+							</div>
+						</div>
+					</div>
+				</section>
 
-            <!-- SSD Resource -->
-            <div class="resource-item">
-              <div class="resource-header">
-                <span>SSD Local Storage</span>
-                <span id="ssd-val" class="value">0%</span>
-              </div>
-              <div class="progress-bar-container">
-                <div
-                  id="ssd-progress"
-                  class="progress-bar ssd-bar"
-                  style="width: 0%"
-                ></div>
-              </div>
-              <div id="ssd-layout-val" class="temperature-badge">
-                Loading disk details...
-              </div>
-            </div>
-          </div>
-        </section>
-      </div>
+				<!-- Card 2: CPU and SSD -->
+				<section class="card">
+					<h2 class="card-title">System Hardware Resources</h2>
+					<div class="resource-grid">
+						<!-- CPU Resource -->
+						<div class="resource-item">
+							<div class="resource-header">
+								<span>CPU Core Resources</span>
+								<span id="cpu-val" class="value">0%</span>
+							</div>
+							<div class="progress-bar-container">
+								<div id="cpu-progress" class="progress-bar cpu-bar" style="width: 0%"></div>
+							</div>
+							<div class="temperature-badge">
+								<span>Temp:</span>
+								<span id="cpu-temp-val" class="temp-val">N/A</span>
+							</div>
+						</div>
 
-      <!-- Active Services Section -->
-      <section class="services-section">
-        <h2 class="services-title">Active Model Service Ports</h2>
-        <div id="services-grid" class="services-grid">
-          <!-- Dynamically generated active model cards go here -->
-          <div
-            class="service-card"
-            style="
-              grid-column: 1 / -1;
-              align-items: center;
-              justify-content: center;
-              padding: 40px;
-              color: var(--color-gray);
-            "
-          >
-            <span
-              >No active models found. Start the vLLM engine to launch
-              configured services.</span
-            >
-          </div>
-        </div>
-      </section>
+						<!-- SSD Resource -->
+						<div class="resource-item">
+							<div class="resource-header">
+								<span>SSD Local Storage</span>
+								<span id="ssd-val" class="value">0%</span>
+							</div>
+							<div class="progress-bar-container">
+								<div id="ssd-progress" class="progress-bar ssd-bar" style="width: 0%"></div>
+							</div>
+							<div id="ssd-layout-val" class="temperature-badge">Loading disk details...</div>
+						</div>
+					</div>
+				</section>
+			</div>
 
-      <!-- Logs Section -->
-      <section class="logs-section">
-        <h2 class="logs-title">Daemon Logs (vllm.service)</h2>
-        <pre id="logs-terminal" class="logs-terminal">
-Loading daemon logs...</pre>
-      </section>
-    </div>
+			<!-- Active Services Section -->
+			<section class="services-section">
+				<h2 class="services-title">Active Model Service Ports</h2>
+				<div id="services-grid" class="services-grid">
+					<!-- Dynamically generated active model cards go here -->
+					<div class="service-card" style="grid-column: 1 / -1; align-items: center; justify-content: center; padding: 40px; color: var(--color-gray)">
+						<span>No active models found. Start the vLLM engine to launch configured services.</span>
+					</div>
+				</div>
+			</section>
 
-    <!-- Confirmation Modal Dialog -->
-    <div id="confirmation-modal" class="modal-overlay">
-      <div class="modal-content">
-        <h3 class="modal-title">
-          <svg
-            style="width: 20px; height: 20px; fill: currentColor"
-            viewBox="0 0 24 24"
-          >
-            <path
-              d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm1 15h-2v-2h2v2zm0-4h-2V7h2v6z"
-            />
-          </svg>
-          Confirm Configuration Restart
-        </h3>
-        <p id="modal-desc-text" class="modal-desc">
-          vLLM is currently running. Changing the active configuration will
-          restart the vLLM engine. Do you want to proceed?
-        </p>
-        <div class="modal-actions">
-          <button id="modal-btn-cancel" class="btn btn-secondary">
-            Cancel
-          </button>
-          <button id="modal-btn-confirm" class="btn btn-stop">
-            Restart and Apply
-          </button>
-        </div>
-      </div>
-    </div>
+			<!-- Logs Section -->
+			<section class="logs-section">
+				<h2 class="logs-title">Daemon Logs (vllm.service)</h2>
+				<pre id="logs-terminal" class="logs-terminal">Loading daemon logs...</pre>
+			</section>
+		</div>
 
-    <script src="/script.js"></script>
-  </body>
+		<!-- Confirmation Modal Dialog -->
+		<div id="confirmation-modal" class="modal-overlay">
+			<div class="modal-content">
+				<h3 class="modal-title">
+					<svg style="width: 20px; height: 20px; fill: currentColor" viewBox="0 0 24 24">
+						<path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm1 15h-2v-2h2v2zm0-4h-2V7h2v6z" />
+					</svg>
+					Confirm Configuration Restart
+				</h3>
+				<p id="modal-desc-text" class="modal-desc">vLLM is currently running. Changing the active configuration will restart the vLLM engine. Do you want to proceed?</p>
+				<div class="modal-actions">
+					<button id="modal-btn-cancel" class="btn btn-secondary">Cancel</button>
+					<button id="modal-btn-confirm" class="btn btn-stop">Restart and Apply</button>
+				</div>
+			</div>
+		</div>
+
+		<script src="/script.js"></script>
+	</body>
 </html>

@@ -10,10 +10,9 @@ cd "$(dirname "$0")"
 # Activate the Python 3.12 virtual environment
 source venv/bin/activate
 
-# Point CUDA_HOME and PATH to the virtual environment's internal nvidia/cu13 package
-# containing the nvcc compiler and necessary headers for JIT compilation.
-export CUDA_HOME="/home/nicolas/vllm-server/venv/lib/python3.12/site-packages/nvidia/cu13"
-export PATH="$CUDA_HOME/bin:$PATH"
+# Use system CUDA / nvcc if available for JIT compilation compatibility
+# export CUDA_HOME="/home/nicolas/vllm-server/venv/lib/python3.12/site-packages/nvidia/cu13"
+# export PATH="$CUDA_HOME/bin:$PATH"
 
 # Define your secure custom API key here
 export VLLM_API_KEY="sk-qwen-dual-gpu-secure-2026"
