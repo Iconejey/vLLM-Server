@@ -537,6 +537,11 @@ function getDownloadProgress(isFullyOnline) {
 			};
 		}
 
+		const vllmServiceStatus = getVllmServiceStatus();
+		if (vllmServiceStatus !== 'active' && vllmServiceStatus !== 'activating') {
+			return { active: false };
+		}
+
 		const activePath = path.join('/home/nicolas/vllm-server', 'active_config.json');
 		const configsPath = path.join('/home/nicolas/vllm-server', 'configs.json');
 		let activeName = 'Qwen 3 32B AWQ Dual GPU';
