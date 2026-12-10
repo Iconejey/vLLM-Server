@@ -1,5 +1,93 @@
 [
 	{
+		"name": "Qwen 3 Coder 30B A3B AWQ Dual GPU",
+		"description": "Runs cyankiwi/Qwen3-Coder-30B-A3B-Instruct-AWQ-4bit distributed across both RTX 5060 Ti GPUs using awq_marlin quantization, TP=2, 32K context size, qwen3_coder tool call parser, and qwen3 reasoning parser.",
+		"services": [
+			{
+				"type": "text",
+				"environment_variables": {
+					"CUDA_DEVICE_ORDER": "PCI_BUS_ID",
+					"CUDA_VISIBLE_DEVICES": "0,1",
+					"VLLM_V1_ATTENTION_BACKEND": "TRITON_ATTN",
+					"VLLM_USE_FLASHINFER_SAMPLER": "0",
+					"PYTORCH_CUDA_ALLOC_CONF": "expandable_segments:True",
+					"VLLM_WORKER_MULTIPROC_METHOD": "spawn",
+					"PYTHONUNBUFFERED": "1",
+					"NCCL_P2P_DISABLE": "1",
+					"NCCL_IB_DISABLE": "1",
+					"NCCL_SOCKET_IFNAME": "lo",
+					"GLOO_SOCKET_IFNAME": "lo",
+					"MASTER_ADDR": "127.0.0.1"
+				},
+				"vllm_arguments": {
+					"model": "cyankiwi/Qwen3-Coder-30B-A3B-Instruct-AWQ-4bit",
+					"quantization": "awq_marlin",
+					"tensor_parallel_size": 2,
+					"max_model_len": 32768,
+					"kv_cache_dtype": "fp8_e4m3",
+					"attention_backend": "TRITON_ATTN",
+					"gpu_memory_utilization": 0.9,
+					"load_format": "safetensors",
+					"trust_remote_code": true,
+					"port": 8001,
+					"host": "0.0.0.0",
+					"max_num_seqs": 1,
+					"compilation_config": "{\"cudagraph_capture_sizes\": [1, 2, 4, 8]}",
+					"enable_prefix_caching": true,
+					"enable_auto_tool_choice": true,
+					"tool_call_parser": "qwen3_coder",
+					"reasoning_parser": "qwen3",
+					"speculative_config": {
+						"method": "ngram",
+						"num_speculative_tokens": 5,
+						"prompt_lookup_max": 4
+					}
+				}
+			}
+		]
+	},
+	{
+		"name": "Qwen 2.5 Coder 32B AWQ Dual GPU",
+		"description": "Runs Qwen/Qwen2.5-Coder-32B-Instruct-AWQ distributed across both RTX 5060 Ti GPUs using awq_marlin quantization, TP=2, 32K context size, and hermes tool call parser.",
+		"services": [
+			{
+				"type": "text",
+				"environment_variables": {
+					"CUDA_DEVICE_ORDER": "PCI_BUS_ID",
+					"CUDA_VISIBLE_DEVICES": "0,1",
+					"VLLM_V1_ATTENTION_BACKEND": "TRITON_ATTN",
+					"VLLM_USE_FLASHINFER_SAMPLER": "0",
+					"PYTORCH_CUDA_ALLOC_CONF": "expandable_segments:True",
+					"VLLM_WORKER_MULTIPROC_METHOD": "spawn",
+					"PYTHONUNBUFFERED": "1",
+					"NCCL_P2P_DISABLE": "1",
+					"NCCL_IB_DISABLE": "1",
+					"NCCL_SOCKET_IFNAME": "lo",
+					"GLOO_SOCKET_IFNAME": "lo",
+					"MASTER_ADDR": "127.0.0.1"
+				},
+				"vllm_arguments": {
+					"model": "Qwen/Qwen2.5-Coder-32B-Instruct-AWQ",
+					"quantization": "awq_marlin",
+					"tensor_parallel_size": 2,
+					"max_model_len": 32768,
+					"kv_cache_dtype": "fp8_e4m3",
+					"attention_backend": "TRITON_ATTN",
+					"gpu_memory_utilization": 0.9,
+					"load_format": "safetensors",
+					"trust_remote_code": true,
+					"port": 8001,
+					"host": "0.0.0.0",
+					"max_num_seqs": 1,
+					"compilation_config": "{\"cudagraph_capture_sizes\": [1, 2, 4, 8]}",
+					"enable_prefix_caching": true,
+					"enable_auto_tool_choice": true,
+					"tool_call_parser": "hermes"
+				}
+			}
+		]
+	},
+	{
 		"name": "Qwen 3 32B AWQ Dual GPU",
 		"description": "Runs Qwen/Qwen3-32B-AWQ distributed across both GPUs using awq_marlin quantization, TP=2, 32K context size, hermes tool call parser, and qwen3 reasoning parser.",
 		"services": [
