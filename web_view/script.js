@@ -36,7 +36,9 @@ const modalDescText = document.getElementById('modal-desc-text');
 // State
 let allConfigs = [];
 let currentActiveConfigName = '';
+let focusedConfigName = null;
 let currentSystemStatus = 'inactive';
+let latestDownloadProgress = null;
 let selectedConfigNamePending = '';
 let isSpeedTesting = {};
 let speedTestResults = {};
@@ -70,6 +72,11 @@ async function updateStats() {
 		allConfigs = data.configs || [];
 		currentActiveConfigName = data.selected_config || '';
 		currentSystemStatus = data.service_status || 'inactive';
+		latestDownloadProgress = data.download_progress || null;
+
+		if (!focusedConfigName && currentActiveConfigName) {
+			focusedConfigName = currentActiveConfigName;
+		}
 
 		// 1. System overall status pill
 		let isStarting = false;
@@ -133,28 +140,6 @@ async function updateStats() {
 			ssdLayoutValEl.innerText = formatDiskLayout(data.ssd);
 		}
 
-		// Download / Model Loading Progress Bar
-		const downloadCard = document.getElementById('download-progress-container');
-		const downloadStageText = document.getElementById('download-stage-text');
-		const downloadPercentText = document.getElementById('download-percent-text');
-		const downloadProgressFill = document.getElementById('download-progress-fill');
-		const downloadModelText = document.getElementById('download-model-text');
-		const downloadDetailText = document.getElementById('download-detail-text');
-		const downloadSpeedText = document.getElementById('download-speed-text');
-
-		if (data.download_progress && data.download_progress.active) {
-			if (downloadCard) downloadCard.style.display = 'flex';
-			const p = data.download_progress;
-			if (downloadStageText) downloadStageText.textContent = p.stage || 'Downloading Model Weights';
-			if (downloadPercentText) downloadPercentText.textContent = `${p.percent || 0}%`;
-			if (downloadProgressFill) downloadProgressFill.style.width = `${p.percent || 0}%`;
-			if (downloadModelText) downloadModelText.textContent = p.model ? `Model: ${p.model}` : '';
-			if (downloadDetailText) downloadDetailText.textContent = `${p.downloaded_gb || 0} / ${p.total_gb || 0} GB`;
-			if (downloadSpeedText) downloadSpeedText.textContent = p.speed || '';
-		} else {
-			if (downloadCard) downloadCard.style.display = 'none';
-		}
-
 		// 5. Render separate Dynamic Service Cards
 		renderServiceCards(data.services, data.gpus, isStarting);
 	} catch (err) {
@@ -171,15 +156,34 @@ function renderConfigCards() {
 	configCardListEl.innerHTML = '';
 	allConfigs.forEach(cfg => {
 		const isSelected = cfg.name === currentActiveConfigName;
-		const isRunningState = isSelected && currentSystemStatus === 'active';
+		const isFocused = cfg.name === focusedConfigName;
+		const isRunningState = isSelected && (currentSystemStatus === 'active' || currentSystemStatus === 'activating');
 
 		const card = document.createElement('div');
-		card.className = `config-card ${isSelected ? 'selected' : ''} ${isRunningState ? 'active-running' : ''}`;
+		card.className = `config-card${isSelected ? ' selected' : ''}${isFocused ? ' focused' : ''}${isRunningState ? ' active-running' : ''}`;
 
 		// Header
 		const cardHeader = document.createElement('div');
 		cardHeader.className = 'config-card-header';
-		cardHeader.innerHTML = `<span>${cfg.name}</span>`;
+
+		const titleSpan = document.createElement('span');
+		titleSpan.className = 'config-name';
+		titleSpan.textContent = cfg.name;
+		cardHeader.appendChild(titleSpan);
+
+		const badgesContainer = document.createElement('div');
+		badgesContainer.style.display = 'flex';
+		badgesContainer.style.gap = '6px';
+		badgesContainer.style.alignItems = 'center';
+
+		if (isSelected) {
+			const badgeActive = document.createElement('span');
+			badgeActive.className = 'badge-active';
+			badgeActive.textContent = 'Active';
+			badgesContainer.appendChild(badgeActive);
+		}
+
+		cardHeader.appendChild(badgesContainer);
 
 		// Description
 		const cardDesc = document.createElement('div');
@@ -189,25 +193,115 @@ function renderConfigCards() {
 		card.appendChild(cardHeader);
 		card.appendChild(cardDesc);
 
-		// Event listener for config selection
+		// Action Buttons (shown when focused)
+		if (isFocused) {
+			const actionsDiv = document.createElement('div');
+			actionsDiv.className = 'config-card-actions';
+
+			const isEngineBusy = currentSystemStatus === 'active' || currentSystemStatus === 'activating';
+
+			if (!isSelected) {
+				const switchBtn = document.createElement('button');
+				switchBtn.className = 'btn-switch-config';
+				switchBtn.disabled = isEngineBusy;
+				switchBtn.textContent = isEngineBusy ? 'Stop vLLM to Switch' : 'Switch to this model';
+				switchBtn.addEventListener('click', e => {
+					e.stopPropagation();
+					if (!isEngineBusy) {
+						applyConfigSelection(cfg.name, false);
+					}
+				});
+				actionsDiv.appendChild(switchBtn);
+			}
+
+			const isDownloading = latestDownloadProgress && latestDownloadProgress.active;
+
+			if (cfg.weights_downloaded && !isDownloading) {
+				const deleteBtn = document.createElement('button');
+				deleteBtn.className = 'btn-delete-weights';
+				deleteBtn.title = 'Delete model weights';
+				deleteBtn.disabled = isEngineBusy;
+
+				const weightSizeNum = parseFloat(cfg.weights_size_gb) || 0;
+				const formattedSize = `${weightSizeNum.toFixed(1)} Go`;
+
+				deleteBtn.innerHTML = `<span class="material-symbols-outlined">delete</span> ${formattedSize}`;
+				deleteBtn.addEventListener('click', e => {
+					e.stopPropagation();
+					if (!isEngineBusy) {
+						handleDeleteWeights(cfg);
+					}
+				});
+				actionsDiv.appendChild(deleteBtn);
+			}
+
+			if (actionsDiv.children.length > 0) {
+				card.appendChild(actionsDiv);
+			}
+		}
+
+		// Inline Download Progress Bar
+		if (latestDownloadProgress && latestDownloadProgress.active) {
+			const isDownloadingCard = isSelected || (latestDownloadProgress.model && latestDownloadProgress.model.includes(cfg.model));
+			if (isDownloadingCard) {
+				const p = latestDownloadProgress;
+				const dlDownloaded = (parseFloat(p.downloaded_gb) || 0).toFixed(1);
+				const dlTotal = (parseFloat(p.total_gb) || 0).toFixed(1);
+				const dlContainer = document.createElement('div');
+				dlContainer.className = 'card-download-progress';
+				dlContainer.innerHTML = `
+					<div class="card-download-header">
+						<span class="card-download-title"><span class="card-download-spinner"></span> ${p.stage || 'Downloading Weights'}</span>
+						<span class="card-download-percent">${p.percent || 0}%</span>
+					</div>
+					<div class="card-progress-bar-bg">
+						<div class="card-progress-bar-fill" style="width: ${p.percent || 0}%"></div>
+					</div>
+					<div class="card-download-details">
+						<span>${dlDownloaded} / ${dlTotal} Go</span>
+						<span>${p.speed || '0 MB/s'}</span>
+					</div>
+				`;
+				card.appendChild(dlContainer);
+			}
+		}
+
+		// Event listener for card focus selection
 		card.addEventListener('click', () => handleConfigCardClick(cfg.name));
 
 		configCardListEl.appendChild(card);
 	});
 }
 
-// Handle card clicks & confirmation logic
+// Handle card click (focusing only)
 function handleConfigCardClick(configName) {
-	if (configName === currentActiveConfigName) return;
+	focusedConfigName = configName;
+	renderConfigCards();
+}
 
-	if (currentSystemStatus === 'active') {
-		// Show confirmation modal
-		selectedConfigNamePending = configName;
-		modalDescText.innerText = `vLLM is currently running with the "${currentActiveConfigName}" configuration. Changing to "${configName}" will restart the vLLM engine. Do you want to proceed?`;
-		confirmationModal.style.display = 'flex';
-	} else {
-		// Save configuration directly without prompt
-		applyConfigSelection(configName, false);
+// Handle weight deletion request
+async function handleDeleteWeights(cfg) {
+	const weightSizeNum = parseFloat(cfg.weights_size_gb) || 0;
+	const formattedSize = `${weightSizeNum.toFixed(1)} Go`;
+	if (!confirm(`Are you sure you want to delete local model weights for "${cfg.name}"?\nThis will remove cached files (${formattedSize}) from disk.`)) {
+		return;
+	}
+	showMessage(`Deleting model weights for "${cfg.name}"...`);
+	try {
+		const response = await fetch('/api/configs/delete-weights', {
+			method: 'POST',
+			headers: { 'Content-Type': 'application/json' },
+			body: JSON.stringify({ name: cfg.name })
+		});
+		const data = await response.json();
+		if (data.success) {
+			showMessage(data.message || 'Model weights deleted successfully.');
+			updateStats();
+		} else {
+			showMessage(data.error || 'Failed to delete weights.', true);
+		}
+	} catch (err) {
+		showMessage('Error deleting model weights.', true);
 	}
 }
 

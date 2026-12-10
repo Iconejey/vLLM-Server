@@ -526,6 +526,36 @@ function runSpeedTest(port) {
 
 let speedTracker = { lastBytes: 0, lastTime: Date.now(), speedStr: '0 MB/s' };
 
+function getModelCacheInfo(modelName) {
+	if (!modelName) return { downloaded: false, size_bytes: 0, size_gb: '0.00' };
+	const folderName = 'models--' + modelName.replace(/\//g, '--');
+	const homeDir = process.env.HOME || '/home/nicolas';
+	const modelCacheDir = path.join(homeDir, '.cache', 'huggingface', 'hub', folderName);
+
+	if (!fs.existsSync(modelCacheDir)) {
+		return { downloaded: false, size_bytes: 0, size_gb: '0.00' };
+	}
+
+	let totalBytes = 0;
+	const blobsDir = path.join(modelCacheDir, 'blobs');
+	const targetDir = fs.existsSync(blobsDir) ? blobsDir : modelCacheDir;
+
+	try {
+		const files = fs.readdirSync(targetDir);
+		for (const f of files) {
+			const fp = path.join(targetDir, f);
+			try {
+				const stat = fs.statSync(fp);
+				if (stat.isFile()) totalBytes += stat.size;
+			} catch (e) {}
+		}
+	} catch (e) {}
+
+	const downloaded = totalBytes > 500 * 1024 * 1024;
+	const size_gb = (totalBytes / (1024 * 1024 * 1024)).toFixed(1);
+	return { downloaded, size_bytes: totalBytes, size_gb, path: modelCacheDir };
+}
+
 function getDownloadProgress(isFullyOnline) {
 	try {
 		if (isFullyOnline) {
@@ -641,8 +671,8 @@ function getDownloadProgress(isFullyOnline) {
 			speedTracker.lastTime = now;
 		}
 
-		const downloadedGB = (totalDownloadedBytes / (1024 * 1024 * 1024)).toFixed(2);
-		const totalGB = totalExpectedSize > 0 ? (totalExpectedSize / (1024 * 1024 * 1024)).toFixed(2) : 'N/A';
+		const downloadedGB = (totalDownloadedBytes / (1024 * 1024 * 1024)).toFixed(1);
+		const totalGB = totalExpectedSize > 0 ? (totalExpectedSize / (1024 * 1024 * 1024)).toFixed(1) : 'N/A';
 
 		const isDownloading = totalExpectedSize > 0 && totalDownloadedBytes < totalExpectedSize - 100 * 1024 * 1024;
 		if (!isDownloading) {
@@ -733,10 +763,17 @@ app.get('/stats', async (req, res) => {
 		res.json({
 			service_status: serviceStatus,
 			selected_config: selectedConfigName,
-			configs: configs.map(c => ({
-				name: c.name,
-				description: c.description
-			})),
+			configs: configs.map(c => {
+				const model = c.services?.[0]?.vllm_arguments?.model || '';
+				const cacheInfo = getModelCacheInfo(model);
+				return {
+					name: c.name,
+					description: c.description,
+					model: model,
+					weights_downloaded: cacheInfo.downloaded,
+					weights_size_gb: cacheInfo.size_gb
+				};
+			}),
 			cpu: {
 				usage_percentage: cpuUsage,
 				temperature_celsius: cpuTemp
@@ -927,6 +964,51 @@ app.post('/api/configs/select', (req, res) => {
 		fs.writeFileSync(activePath, JSON.stringify({ name }, null, 2));
 
 		res.json({ success: true, message: `Configuration changed to ${name}` });
+	} catch (err) {
+		res.status(500).json({ success: false, error: err.message });
+	}
+});
+
+app.post('/api/configs/delete-weights', (req, res) => {
+	try {
+		const { configName, model } = req.body;
+		const configsPath = path.join('/home/nicolas/vllm-server', 'configs.json');
+		const configs = JSON.parse(fs.readFileSync(configsPath, 'utf8'));
+		let targetModel = model;
+
+		if (!targetModel && configName) {
+			const config = configs.find(c => c.name === configName);
+			if (config && config.services && config.services[0]) {
+				targetModel = config.services[0].vllm_arguments ? config.services[0].vllm_arguments.model : null;
+			}
+		}
+
+		if (!targetModel) {
+			return res.status(400).json({ success: false, error: 'Could not identify model to delete' });
+		}
+
+		// Verify vLLM service is not running if targetModel matches active model
+		const serviceStatus = getVllmServiceStatus();
+		const activePath = path.join('/home/nicolas/vllm-server', 'active_config.json');
+		let activeName = '';
+		try {
+			activeName = JSON.parse(fs.readFileSync(activePath, 'utf8')).name;
+		} catch (e) {}
+
+		const activeConfigObj = configs.find(c => c.name === activeName);
+		const activeModel = activeConfigObj?.services?.[0]?.vllm_arguments?.model;
+
+		if (targetModel === activeModel && (serviceStatus === 'active' || serviceStatus === 'activating')) {
+			return res.status(400).json({ success: false, error: 'Cannot delete model weights while vLLM server is running for this model' });
+		}
+
+		const cacheInfo = getModelCacheInfo(targetModel);
+		if (cacheInfo.path && fs.existsSync(cacheInfo.path)) {
+			fs.rmSync(cacheInfo.path, { recursive: true, force: true });
+			return res.json({ success: true, message: `Successfully deleted weights for ${targetModel} (${cacheInfo.size_gb} GB freed)` });
+		} else {
+			return res.status(404).json({ success: false, error: 'Model weights directory not found on disk' });
+		}
 	} catch (err) {
 		res.status(500).json({ success: false, error: err.message });
 	}
