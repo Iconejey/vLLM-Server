@@ -1,7 +1,7 @@
 [
 	{
 		"name": "Qwen 3 Coder 30B A3B AWQ Dual GPU",
-		"description": "Runs cyankiwi/Qwen3-Coder-30B-A3B-Instruct-AWQ-4bit distributed across both RTX 5060 Ti GPUs using compressed-tensors quantization, TP=2, 32K context size, qwen3_coder tool call parser, and qwen3 reasoning parser.",
+		"description": "Runs cyankiwi/Qwen3-Coder-30B-A3B-Instruct-AWQ-4bit distributed across both RTX 5060 Ti GPUs using compressed-tensors quantization, TP=2, 32K context size, and qwen3_coder tool call parser.",
 		"services": [
 			{
 				"type": "text",
@@ -36,7 +36,6 @@
 					"enable_prefix_caching": true,
 					"enable_auto_tool_choice": true,
 					"tool_call_parser": "qwen3_coder",
-					"reasoning_parser": "qwen3",
 					"speculative_config": {
 						"method": "ngram",
 						"num_speculative_tokens": 5,
